@@ -735,3 +735,84 @@ describe("multi-architecture scanCodeRegion", () => {
     expect(blHit?.callArguments).toEqual({ r0: "0x08054320" });
   });
 });
+
+describe("TLCS-900/H scanCodeRegion", () => {
+  it("scans TLCS-900/H immediates, memory prefixes and pointer tables", () => {
+    // Byte forms observed in Ghidra's listing of a real cartridge
+    // (call, jp, calr, ld XHL / XIX) plus the remaining decoded encodings.
+    const bytes = new Uint8Array([
+      ...[0x1d, 0x9c, 0xdf, 0x21], // 00 call 0x21df9c
+      ...[0x1b, 0xab, 0x5f, 0x20], // 04 jp 0x205fab
+      ...[0x1e, 0xf5, 0x00], // 08 calr 0x200100
+      ...[0x7e, 0x03, 0x01], // 0b jrl NZ, 0x200111
+      ...[0x70, 0x00, 0x01], // 0e jrl F never branches
+      ...[0x43, 0x74, 0xdb, 0x21, 0x00], // 11 ld XHL, 0x21db74
+      ...[0xf2, 0x00, 0x30, 0x20, 0x33], // 16 lda XHL, 0x203000
+      ...[0xe2, 0x00, 0x30, 0x20, 0x23], // 1b ld XHL, (0x203000)
+      ...[0xf2, 0x00, 0x30, 0x20, 0xe8], // 20 call T, (0x203000)
+      ...[0xf2, 0x00, 0x30, 0x20, 0xd0], // 25 jp F never branches
+      ...[0xe2, 0x00, 0x30, 0x20, 0x01], // 2a undefined operation
+      ...[0xc1, 0x00, 0x40, 0x21], // 2f ld A, (0x4000)
+      ...[0xeb, 0xcf, 0x00, 0x30, 0x20, 0x00], // 33 cp XHL, 0x203000
+      ...[0xe7, 0xf0, 0x03, 0x00, 0x30, 0x20, 0x00], // 39 ld XIX, 0x203000
+      ...[0xf3, 0x13, 0xbc, 0x0f, 0x33], // 40 lda XHL, (PC+d16) = 0x201000
+      ...[0x33, 0x00, 0x40], // 45 ld HL, 0x4000
+      ...[0xd9, 0x03, 0x00, 0x40], // 48 ld BC, 0x4000
+      0xff, // 4c (a 0x40 here would make the next word ld XWA, 0x205000)
+      ...[0x00, 0x50, 0x20, 0x00], // 4d dd 0x205000
+      ...[0x00, 0x60, 0x20, 0x10, 0x60, 0x20, 0xff], // 51 d24 table
+      ...[0x00, 0x70, 0x20, 0xff], // 58 lone d24 is not reported
+      ...[0x7e, 0x00, 0x80], // 5c jrl NZ leaves the 64 KiB page
+    ]);
+    const hits = scanCodeRegion(
+      "tlcs900h",
+      {
+        file: "game.ngc",
+        bytes,
+        fileOffset: 0,
+        length: bytes.length,
+        address: 0x200000,
+        addressRanges: [{ start: 0x200000, end: 0x400000 }],
+      },
+      [
+        { address: 0x21df9c, length: 1 },
+        { address: 0x205fab, length: 1 },
+        { address: 0x200100, length: 1 },
+        { address: 0x200111, length: 1 },
+        { address: 0x21db74, length: 1 },
+        { address: 0x203000, length: 1 },
+        { address: 0x4000, length: 1 },
+        { address: 0x201000, length: 1 },
+        { address: 0x205000, length: 1 },
+        { address: 0x206000, length: 0x20 },
+        { address: 0x207000, length: 1 },
+        { address: 0x1f805f, length: 1 },
+      ],
+      ALL,
+    );
+    expect(
+      hits.map((h) => [h.kind, h.fileOffset, h.instruction, h.register]),
+    ).toEqual([
+      ["call", 0x00, "call 0x21df9c", null],
+      ["jump", 0x04, "jp 0x205fab", null],
+      ["call", 0x08, "calr 0x200100", null],
+      ["jump", 0x0b, "jrl NZ, 0x200111", null],
+      ["address_pair", 0x11, "ld XHL, 0x21db74", "XHL"],
+      ["address_pair", 0x16, "lda XHL, 0x203000", "XHL"],
+      ["address_pair", 0x1b, "ld XHL, (0x203000)", "XHL"],
+      ["call", 0x20, "call T, (0x203000)", null],
+      ["address_pair", 0x2f, "ld A, (0x4000)", "A"],
+      ["address_pair", 0x33, "cp XHL, 0x203000", "XHL"],
+      ["address_pair", 0x39, "ld XIX, 0x203000", "XIX"],
+      ["address_pair", 0x40, "lda XHL, 0x201000", "XHL"],
+      ["address_pair", 0x45, "ld HL, 0x4000", "HL"],
+      ["address_pair", 0x48, "ld BC, 0x4000", "BC"],
+      ["pointer_word", 0x4d, "dd 0x205000", null],
+      ["pointer_word", 0x51, "d24 0x206000", null],
+      ["pointer_word", 0x54, "d24 0x206010", null],
+    ]);
+    expect(hits.find((h) => h.fileOffset === 0x39)?.bytes).toBe(
+      "e7 f0 03 00 30 20 00",
+    );
+  });
+});

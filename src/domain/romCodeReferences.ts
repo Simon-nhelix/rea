@@ -68,6 +68,7 @@ import {
   callerSignatureAt,
   scanArchitectureRegion,
 } from "./romCodeReferenceArchScanners.js";
+import { scanTlcs900hRegion } from "./romCodeReferenceTlcs900hScanner.js";
 import { scanX86Region } from "./romCodeReferenceX86Scanner.js";
 
 export const CODE_REFERENCE_ARCHITECTURES = [
@@ -82,6 +83,7 @@ export const CODE_REFERENCE_ARCHITECTURES = [
   "thumb-le",
   "x86-16",
   "x86-32",
+  "tlcs900h",
 ] as const;
 
 export const codeReferenceArchitectureSchema = z.enum(
@@ -111,7 +113,7 @@ export const findCodeReferencesInputSchema = z.strictObject({
   architecture: codeReferenceArchitectureSchema
     .default("mips-le")
     .describe(
-      "Instruction set: mips-le (PS1/PS2/PSP), sh2-be (Saturn), sh4-le (Dreamcast), 65816 (SNES), 6502 (NES), huc6280 (PC Engine), arm-le / thumb-le (GBA/NDS), x86-16 (DOS MZ/COM real mode), x86-32 (DOS extender LE/LX).",
+      "Instruction set: mips-le (PS1/PS2/PSP), sh2-be (Saturn), sh4-le (Dreamcast), 65816 (SNES), 6502 (NES), huc6280 (PC Engine), arm-le / thumb-le (GBA/NDS), x86-16 (DOS MZ/COM real mode), x86-32 (DOS extender LE/LX), tlcs900h (Neo Geo Pocket / Color).",
     ),
   gp: addressSchema
     .optional()
@@ -197,6 +199,7 @@ export const LOAD_ADDRESS_SOURCES = [
   "dos-mz-header",
   "dos-com",
   "dos-le-header",
+  "ngp-rom-header",
   "caller",
 ] as const;
 
@@ -358,6 +361,14 @@ export interface ScanRegion {
   readonly dataSegmentBase?: number | undefined;
   /** x86: file offsets of known pointer words (relocation or fixup sites). */
   readonly pointerSites?: readonly number[] | undefined;
+  /**
+   * Address ranges every region of this file occupies; the TLCS-900/H scan
+   * accepts a packed 24-bit pointer only next to another pointer into them.
+   * Defaults to this region.
+   */
+  readonly addressRanges?:
+    | readonly { readonly start: number; readonly end: number }[]
+    | undefined;
   /** False for data-only regions: only pointer words are scanned. */
   readonly executable?: boolean | undefined;
   readonly resolveCallArguments?: boolean | undefined;
@@ -763,6 +774,8 @@ export const scanCodeRegion = (
     includeCallerSignatures:
       options?.includeCallerSignatures ?? region.includeCallerSignatures,
   };
+  if (architecture === "tlcs900h")
+    return scanTlcs900hRegion(region, scanTargets, kinds, mergedOptions);
   if (architecture === "x86-16" || architecture === "x86-32")
     return scanX86Region(
       region,

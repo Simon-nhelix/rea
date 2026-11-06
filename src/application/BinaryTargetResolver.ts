@@ -1865,6 +1865,7 @@ const tryAutoDetectConsoleBinaryTarget = async (input: {
         "nds",
         "md",
         "n64",
+        "ngp",
         "dos-le",
       ].includes(detectedFormat)
     ) {

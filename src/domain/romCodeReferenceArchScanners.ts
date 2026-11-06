@@ -798,7 +798,7 @@ export const scanArmOrThumbRegion = (
 export const scanArchitectureRegion = (
   architecture: Exclude<
     CodeReferenceArchitecture,
-    "mips-le" | "mips-be" | "x86-16" | "x86-32"
+    "mips-le" | "mips-be" | "x86-16" | "x86-32" | "tlcs900h"
   >,
   region: ScanRegion,
   scanTargets: readonly ScanTarget[],

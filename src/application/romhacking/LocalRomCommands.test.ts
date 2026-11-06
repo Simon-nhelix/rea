@@ -6,6 +6,7 @@ import { runLocalRomTool } from "./LocalRomCommands.js";
 import { inspectDiscImage } from "./LocalByteSource.js";
 import { sampleMzProgram } from "../../../tests/fixtures/dos/realMode.js";
 import { sampleLinearProgram } from "../../../tests/fixtures/dos/linearExecutable.js";
+import { le, ngpCartridge } from "../../../tests/fixtures/ngp/cartridge.js";
 
 /** sjis-le16 words, e.g. どう = 82C7 82A4 stored as C7 82 A4 82. */
 const le16 = (...words: number[]): number[] =>
@@ -228,6 +229,76 @@ describe("Nintendo 64 local ROM reads", () => {
       matches: [{ file_offset: 0x1014, text: "HELLO N64 WORLD" }],
       source: { mode: "data", byte_swap_undone: 16 },
     });
+  });
+});
+
+describe("Neo Geo Pocket local ROM reads", () => {
+  const text = (value: string): number[] => [
+    ...new TextEncoder().encode(value),
+    0,
+  ];
+
+  it("reads strings and 32-bit and packed 24-bit pointer tables at cartridge addresses", async () => {
+    const path = join(root, "game.ngc");
+    await writeFile(
+      path,
+      ngpCartridge({
+        bytes: 0x200100,
+        patches: new Map([
+          [0x2000, text("HELLO NGP")],
+          [0x200040, text("HIGH WINDOW")],
+          [0x3000, [...le(0x202000, 4), ...le(0x800040, 4)]],
+          [0x3010, [...le(0x202000, 3), ...le(0x800040, 3)]],
+        ]),
+      }),
+    );
+    const strings = await runLocalRomTool({
+      path,
+      tool: "search_rom_strings",
+      arguments: { query: "HIGH WINDOW", encoding: "ascii" },
+      signal,
+      localBytes: false,
+    });
+    expect(strings?.ok).toBe(true);
+    if (strings === undefined || !strings.ok) return;
+    expect(strings.value.result).toMatchObject({
+      matches: [
+        { file_offset: 0x200040, address: "0x800040", text: "HIGH WINDOW" },
+      ],
+    });
+    for (const [address, pointerSize] of [
+      ["0x203000", 4],
+      ["0x203010", 3],
+    ] as const) {
+      const table = await runLocalRomTool({
+        path,
+        tool: "scan_pointer_table",
+        arguments: {
+          address,
+          count: 2,
+          pointer_size: pointerSize,
+          encoding: "ascii",
+        },
+        signal,
+        localBytes: false,
+      });
+      expect(table?.ok).toBe(true);
+      if (table === undefined || !table.ok) return;
+      expect(table.value.result).toMatchObject({
+        entries: [
+          {
+            target_address: "0x202000",
+            target_file_offset: 0x2000,
+            preview_text: "HELLO NGP",
+          },
+          {
+            target_address: "0x800040",
+            target_file_offset: 0x200040,
+            preview_text: "HIGH WINDOW",
+          },
+        ],
+      });
+    }
   });
 });
 

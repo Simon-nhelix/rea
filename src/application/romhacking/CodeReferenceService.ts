@@ -32,6 +32,7 @@ import { findGpInitializer } from "../../domain/romGpInitializer.js";
 import {
   admitConsoleTarget,
   detectN64ByteOrder,
+  hasNgpCartridgeHeader,
   unswapN64Bytes,
 } from "../../domain/consoleRom.js";
 import {
@@ -287,6 +288,33 @@ const locateRegions = (
       );
     }
   }
+  // Neo Geo Pocket / Color cartridge (SNK license text at 0x00)
+  if (hasNgpCartridgeHeader(bytes)) {
+    const admitted = admitConsoleTarget({
+      format: "ngp",
+      headerBytes: Buffer.from(
+        bytes.buffer,
+        bytes.byteOffset,
+        bytes.byteLength,
+      ),
+      fileBytes: bytes.length,
+    });
+    if (!admitted.ok)
+      return err(
+        new AnalysisInputError(OPERATION, {
+          userMessage: admitted.error.reason,
+        }),
+      );
+    return ok(
+      admitted.value.fileMappings.map((mapping) => ({
+        loadAddress: Number(BigInt(mapping.virtualAddress)),
+        loadAddressSource: "ngp-rom-header" as const,
+        fileOffset: mapping.fileOffset,
+        length: mapping.byteLength,
+        notes: [],
+      })),
+    );
+  }
   return err(
     new AnalysisInputError(OPERATION, {
       userMessage: `${path} has no PS-X EXE, ELF32-LE, or MWo3 header; give its load address as files[].load_address (CLI: --file ${path}:0x800D61D8).`,
@@ -395,6 +423,15 @@ const tallyReferences = (
     byFile: targets.map(() => new Map<string, number>()),
     total: 0,
   };
+  const addressRanges = new Map<string, { start: number; end: number }[]>();
+  for (const region of regions) {
+    const ranges = addressRanges.get(region.path) ?? [];
+    ranges.push({
+      start: region.loadAddress,
+      end: region.loadAddress + region.length,
+    });
+    addressRanges.set(region.path, ranges);
+  }
   for (const region of regions) {
     const found = scanCodeRegion(
       architecture,
@@ -410,6 +447,7 @@ const tallyReferences = (
             ? undefined
             : region.dataSegment.segment * 16,
         pointerSites: region.pointerSites,
+        addressRanges: addressRanges.get(region.path),
         executable: region.executable,
       },
       targets,

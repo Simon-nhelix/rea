@@ -370,6 +370,18 @@ LE/LX). The header supplies the load address, and relocations or fixups are
 applied before the scan; see [DOS localization scans](ghidra-dos.md#localization-scans)
 for coordinates, `--data-segment`, and far-pointer tables.
 
+Neo Geo Pocket / Color cartridges use `--architecture tlcs900h`. The SNK header
+supplies the load addresses: file offsets `0..0x1FFFFF` scan at `0x200000` and a
+32 Mbit cartridge's second 2 MiB at `0x800000`. The byte sweep reports `jp`/`call`
+`#16`/`#24`, `calr`/`jrl`, `ld r16,#16`, `ld r32,#32` and 32-bit immediate
+arithmetic, every operation behind the `(#16)`, `(#24)` and `(PC+d16)` memory
+prefixes (including `lda` and `jp`/`call cc`), and pointer words. A pointer word
+is a 32-bit little-endian address with a zero high byte, or a packed 24-bit entry
+next to another entry that points into the cartridge. A lone 24-bit match is not
+reported; read a known packed table with `scan-pointer-table --pointer-size 3`.
+16-bit relative destinations are reported only inside the 64 KiB page of the next
+instruction, because MAME and the Ghidra module disagree across a page boundary.
+
 ## Processor prerequisites
 
 These are optional source corrections for an existing, caller-owned Ghidra
@@ -377,11 +389,12 @@ installation. REA setup does not install them or modify Ghidra. Back up an
 existing processor module and compile with that installation's Sleigh compiler.
 Generated SLA files and ROMs do not belong in the repository.
 
-| Target    | Selected language            | Scope                                                                                                                                                                                                                                                                                                          |
-| --------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| SNES      | `65816:LE:16:default`        | [Pinned source patch](https://github.com/morluto/rea/tree/main/bridge/ghidra/processors/65816). Restored call/return, stack, status and addressing semantics; dynamic mode boundaries remain limited.                                                                                                          |
-| Game Boy  | `SM83:LE:16:default`         | [Dedicated SM83 source](https://github.com/morluto/rea/tree/main/bridge/ghidra/processors/sm83), rather than a Z80 mode patch. Hardware timing and mapper transitions are not emulated.                                                                                                                        |
-| PC Engine | `HuC6280:LE:16:experimental` | [Experimental HuC6280 source](https://github.com/morluto/rea/tree/main/bridge/ghidra/processors/huc6280). T-mode arithmetic and logical block transfers have bounded validation. Explicit raw memory images can expose CD-loaded code; dynamic MPR remapping remains unresolved and pseudocode is provisional. |
+| Target         | Selected language            | Scope                                                                                                                                                                                                                                                                                                          |
+| -------------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| SNES           | `65816:LE:16:default`        | [Pinned source patch](https://github.com/morluto/rea/tree/main/bridge/ghidra/processors/65816). Restored call/return, stack, status and addressing semantics; dynamic mode boundaries remain limited.                                                                                                          |
+| Game Boy       | `SM83:LE:16:default`         | [Dedicated SM83 source](https://github.com/morluto/rea/tree/main/bridge/ghidra/processors/sm83), rather than a Z80 mode patch. Hardware timing and mapper transitions are not emulated.                                                                                                                        |
+| Neo Geo Pocket | `TLCS900H:LE:32:default`     | [TLCS-900/H source](https://github.com/morluto/rea/tree/main/bridge/ghidra/processors/tlcs900h) pinned from nevesnunes/ghidra-tlcs900h. Disassembly of entry flow was checked on real cartridges; decompiler stack/flag semantics and the `(PC+d16)` addressing form are incomplete.                           |
+| PC Engine      | `HuC6280:LE:16:experimental` | [Experimental HuC6280 source](https://github.com/morluto/rea/tree/main/bridge/ghidra/processors/huc6280). T-mode arithmetic and logical block transfers have bounded validation. Explicit raw memory images can expose CD-loaded code; dynamic MPR remapping remains unresolved and pseudocode is provisional. |
 
 Missing dedicated processor IDs fail instead of falling back to stock Z80 or
 65C02. The source directories preserve upstream revisions, licenses, rebuild

@@ -43,7 +43,7 @@ export const registerCodeReferenceCommands = (
   const service = new CodeReferenceService();
   cli.command(CLI_COMMANDS.findCodeReferences, {
     description:
-      "Find static call/jump, address-formation, PC-literal, block-transfer, and pointer-word references to addresses across code files (MIPS, SuperH, 65816, 6502/HuC6280, ARM/Thumb, x86 DOS)",
+      "Find static call/jump, address-formation, PC-literal, block-transfer, and pointer-word references to addresses across code files (MIPS, SuperH, 65816, 6502/HuC6280, ARM/Thumb, x86 DOS, TLCS-900/H)",
     options: z.object({
       file: z
         .array(z.string())
@@ -59,7 +59,7 @@ export const registerCodeReferenceCommands = (
         .enum(CODE_REFERENCE_ARCHITECTURES)
         .default("mips-le")
         .describe(
-          "Instruction set to scan (mips-le, mips-be, sh2-be, sh4-le, 65816, 6502, huc6280, arm-le, thumb-le, x86-16, x86-32)",
+          "Instruction set to scan (mips-le, mips-be, sh2-be, sh4-le, 65816, 6502, huc6280, arm-le, thumb-le, x86-16, x86-32, tlcs900h)",
         ),
       gp: z
         .string()

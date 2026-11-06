@@ -10,6 +10,7 @@ import {
 } from "../../cli/codeReferenceCommands.js";
 import { sampleMzProgram } from "../../../tests/fixtures/dos/realMode.js";
 import { sampleLinearProgram } from "../../../tests/fixtures/dos/linearExecutable.js";
+import { le, ngpCartridge } from "../../../tests/fixtures/ngp/cartridge.js";
 
 const words = (list: readonly number[]): Buffer => {
   const out = Buffer.alloc(list.length * 4);
@@ -89,6 +90,80 @@ describe("CodeReferenceService Nintendo 64", () => {
         result.value.limitations.join(" ").includes("normalized to native"),
       ).toBe(normalized);
     }
+  });
+});
+
+describe("CodeReferenceService Neo Geo Pocket", () => {
+  it("scans both cartridge windows from the header and links packed tables across them", async () => {
+    const path = join(directory, "game.ngc");
+    await writeFile(
+      path,
+      ngpCartridge({
+        bytes: 0x200100,
+        patches: new Map([
+          [0x100, [0x1d, ...le(0x800010, 3)]], // call 0x800010
+          [0x104, [0x43, ...le(0x8000f0, 4)]], // ld XHL, 0x8000f0
+          // Packed 24-bit table: an entry into each window.
+          [0x130, [...le(0x8000f0, 3), ...le(0x200120, 3)]],
+          [0x200010, [0xf2, ...le(0x200120, 3), 0x33]], // lda XHL, 0x200120
+        ]),
+      }),
+    );
+    const result = await new CodeReferenceService().find({
+      files: [{ path }],
+      architecture: "tlcs900h",
+      targets: [
+        { address: "0x800010" },
+        { address: "0x8000f0" },
+        { address: "0x200120" },
+      ],
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const report = resultOf(result.value);
+    expect(
+      report.files.map((file) => [
+        file.load_address,
+        file.load_address_source,
+        file.scanned_file_offset,
+        file.scanned_bytes,
+      ]),
+    ).toEqual([
+      ["0x00200000", "ngp-rom-header", 0, 0x200000],
+      ["0x00800000", "ngp-rom-header", 0x200000, 0x100],
+    ]);
+    expect(
+      report.references.map((r) => [
+        r.kind,
+        r.file_offset,
+        r.address,
+        r.instruction,
+      ]),
+    ).toEqual([
+      ["call", 0x100, "0x00200100", "call 0x800010"],
+      ["address_pair", 0x104, "0x00200104", "ld XHL, 0x8000f0"],
+      ["pointer_word", 0x130, "0x00200130", "d24 0x8000f0"],
+      ["pointer_word", 0x133, "0x00200133", "d24 0x200120"],
+      ["address_pair", 0x200010, "0x00800010", "lda XHL, 0x200120"],
+    ]);
+    expect(result.value.limitations.join(" ")).toContain(
+      "TLCS-900/H candidate scan",
+    );
+  });
+
+  it("refuses an SNK header whose cartridge exceeds the two windows", async () => {
+    const path = join(directory, "huge.ngc");
+    await writeFile(path, ngpCartridge({ bytes: 0x400001 }));
+    const result = await new CodeReferenceService().find({
+      files: [{ path }],
+      architecture: "tlcs900h",
+      targets: [{ address: "0x200000" }],
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error).toMatchObject({
+      userMessage: expect.stringContaining("two 2 MiB cartridge windows"),
+    });
   });
 });
 

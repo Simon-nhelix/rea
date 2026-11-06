@@ -90,6 +90,7 @@ describe("Ghidra MCP capability routing", () => {
                   gb: "sm83",
                   wsc: "x86",
                   n64: "r4300",
+                  ngp: "tlcs900h",
                   "dos-le": "x86",
                 } as const
               )[format],

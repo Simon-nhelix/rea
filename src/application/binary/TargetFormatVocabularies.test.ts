@@ -185,6 +185,7 @@ const TARGETS: TargetFixtures = {
   gb: consoleTarget("gb", "sm83"),
   wsc: consoleTarget("wsc", "x86"),
   n64: consoleTarget("n64", "r4300"),
+  ngp: consoleTarget("ngp", "tlcs900h"),
   "dos-le": consoleTarget("dos-le", "x86"),
   fit: { ...archive, format: "fit" },
   plist: { ...artifact, format: "plist" },

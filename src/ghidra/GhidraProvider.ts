@@ -110,6 +110,7 @@ const SUPPORTED_ARCHITECTURES = new Set<BinaryArchitecture>([
   "xenon",
   "gekko",
   "r4300",
+  "tlcs900h",
   "riscv",
   "powerpc",
   "m68k",

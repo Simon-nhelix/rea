@@ -30,6 +30,7 @@ export const CONSOLE_TARGET_FORMATS = [
   "gb",
   "wsc",
   "n64",
+  "ngp",
   "dos-le",
 ] as const;
 
@@ -57,6 +58,7 @@ export type ConsoleArchitecture =
   | "6502"
   | "sm83"
   | "r4300"
+  | "tlcs900h"
   | "x86";
 
 /** One file-backed segment mapping in the console's virtual address space. */
@@ -74,7 +76,8 @@ export interface ConsoleMemoryRegion {
   readonly name: string;
   readonly virtualAddress: string;
   readonly byteLength: number;
-  readonly kind: "ram" | "vram" | "mmio" | "scratchpad";
+  /** `system-rom` is read-only code supplied by the console, not the file. */
+  readonly kind: "ram" | "vram" | "mmio" | "scratchpad" | "system-rom";
 }
 
 /** Parsed console target metadata committed into BinaryTarget and Ghidra profiles. */
@@ -111,6 +114,25 @@ const GB_LOGO_PREFIX = Buffer.from([
   0xce, 0xed, 0x66, 0x66, 0xcc, 0x0d, 0x00, 0x0b, 0x03, 0x73, 0x00, 0x83, 0x00,
   0x0c, 0x00, 0x0d,
 ]);
+
+/** The two 28-byte license texts a Neo Geo Pocket cartridge header starts with. */
+const NGP_LICENSES = [
+  Buffer.from("COPYRIGHT BY SNK CORPORATION", "ascii"),
+  Buffer.from(" LICENSED BY SNK CORPORATION", "ascii"),
+] as const;
+
+const isNgpLicense = (bytes: Buffer): boolean =>
+  NGP_LICENSES.some((license) => bytes.equals(license));
+
+/** True when the bytes start with a Neo Geo Pocket cartridge license text. */
+export const hasNgpCartridgeHeader = (bytes: Uint8Array): boolean =>
+  bytes.length >= 0x40 &&
+  isNgpLicense(Buffer.from(bytes.buffer, bytes.byteOffset, 0x1c));
+
+/** CPU windows of a Neo Geo Pocket cartridge: the first and second 2 MiB. */
+const NGP_ROM_LOW = 0x200000;
+const NGP_ROM_HIGH = 0x800000;
+const NGP_WINDOW_BYTES = 0x200000;
 
 /** Nintendo 64 cartridge byte order identified from the 0x80371240 signature. */
 export type N64ByteOrder = "big-endian" | "byteswapped-16" | "little-endian";
@@ -342,6 +364,11 @@ export const detectConsoleFormatFromHeader = (
     return "md";
   }
 
+  // Neo Geo Pocket / Color cartridge (SNK license text at 0x00)
+  if (bytes.length >= 0x40 && isNgpLicense(bytes.subarray(0, 0x1c))) {
+    return "ngp";
+  }
+
   // 12. Game Boy / Game Boy Color ROM (Nintendo logo at 0x104..0x113)
   if (
     bytes.length >= 0x150 &&
@@ -406,6 +433,15 @@ export const detectConsoleFormatFromHeader = (
     lowerPath.endsWith(".n64")
   ) {
     return "n64";
+  }
+
+  // Neo Geo Pocket / Color (.ngp / .ngc / .npc)
+  if (
+    lowerPath.endsWith(".ngp") ||
+    lowerPath.endsWith(".ngc") ||
+    lowerPath.endsWith(".npc")
+  ) {
+    return "ngp";
   }
 
   // 20. DOS extender LE/LX module behind an MZ stub (DOS/4GW, PMODE/W, DOS/32A)
@@ -534,6 +570,8 @@ export const admitConsoleTarget = (input: {
       return admitWsc(trailerBytes, fileBytes, explicitEntry);
     case "n64":
       return admitN64(headerBytes, fileBytes, explicitEntry);
+    case "ngp":
+      return admitNgp(headerBytes, fileBytes, explicitEntry);
     case "dos-le":
       return admitDosLe(innerHeaderBytes, fileBytes, explicitEntry);
   }
@@ -2696,6 +2734,143 @@ const admitN64 = (
   });
 };
 
+/**
+ * Neo Geo Pocket / Color cartridge (Beetle NeoPop mem.c / rom.h): the first
+ * 2 MiB is at 0x200000 and a 32 Mbit cartridge's second 2 MiB at 0x800000.
+ * The header holds the license text, the start PC (0x1C, 32-bit LE), the
+ * catalog numbers, the color mode (0x23, 0x10 = color) and a 12-byte name.
+ */
+const admitNgp = (
+  headerBytes: Buffer,
+  fileBytes: number,
+  explicitEntry?: { canonical: string; source: string },
+): Result<ConsoleTargetAdmission, RawBinaryAdmissionRejection> => {
+  if (headerBytes.length < 0x40 || fileBytes < 0x40) {
+    return err({
+      reason: "ngp cartridge requires the 64-byte header",
+      constraint: "file_format_rejected",
+    });
+  }
+  if (!isNgpLicense(headerBytes.subarray(0, 0x1c))) {
+    return err({
+      reason:
+        'ngp cartridge header does not start with "COPYRIGHT BY SNK CORPORATION" or " LICENSED BY SNK CORPORATION"',
+      constraint: "file_format_rejected",
+    });
+  }
+  if (fileBytes > NGP_WINDOW_BYTES * 2) {
+    return err({
+      reason: `ngp cartridge of ${fileBytes} bytes exceeds the two 2 MiB cartridge windows (0x200000 and 0x800000)`,
+      constraint: "file_format_rejected",
+    });
+  }
+  const lowBytes = Math.min(fileBytes, NGP_WINDOW_BYTES);
+  const highBytes = fileBytes - lowBytes;
+  const fileMappings: ConsoleFileMapping[] = [
+    {
+      name: "NGP_ROM_LOW",
+      virtualAddress: hex32(NGP_ROM_LOW),
+      fileOffset: 0,
+      byteLength: lowBytes,
+      executable: true,
+      writable: false,
+    },
+    ...(highBytes > 0
+      ? [
+          {
+            name: "NGP_ROM_HIGH",
+            virtualAddress: hex32(NGP_ROM_HIGH),
+            fileOffset: NGP_WINDOW_BYTES,
+            byteLength: highBytes,
+            executable: true,
+            writable: false,
+          },
+        ]
+      : []),
+  ];
+  const startPc = headerBytes.readUInt32LE(0x1c);
+  const startMapped =
+    (startPc >= NGP_ROM_LOW && startPc < NGP_ROM_LOW + lowBytes) ||
+    (startPc >= NGP_ROM_HIGH && startPc < NGP_ROM_HIGH + highBytes);
+  if (!startMapped && explicitEntry === undefined) {
+    return err({
+      reason: `ngp header start PC ${hex32(startPc)} is not inside the cartridge ROM; give entry_point explicitly`,
+      constraint: "file_format_rejected",
+    });
+  }
+  const mode = headerBytes[0x23]!;
+  const name = headerBytes
+    .subarray(0x24, 0x30)
+    .toString("latin1")
+    .replace(/[\0 ]+$/u, "");
+  const entryPoint = explicitEntry?.canonical ?? hex32(startPc);
+  return ok({
+    format: "ngp",
+    architecture: "tlcs900h",
+    ghidraLanguageId: "TLCS900H:LE:32:default",
+    compilerSpecId: "default",
+    loader: "BinaryLoader",
+    loadBase: hex32(NGP_ROM_LOW),
+    entryPoint,
+    entryPointSource: explicitEntry?.source ?? hex32(startPc),
+    fileMappings,
+    memoryRegions: [
+      {
+        name: "NGP_IO",
+        virtualAddress: "0x0",
+        byteLength: 0x100,
+        kind: "mmio",
+      },
+      {
+        name: "NGP_WORK_RAM",
+        virtualAddress: "0x4000",
+        byteLength: 0x3000,
+        kind: "ram",
+      },
+      {
+        name: "NGP_Z80_SHARED_RAM",
+        virtualAddress: "0x7000",
+        byteLength: 0x1000,
+        kind: "ram",
+      },
+      {
+        name: "NGP_K2GE_REG",
+        virtualAddress: "0x8000",
+        byteLength: 0x1000,
+        kind: "mmio",
+      },
+      {
+        name: "NGP_SCROLL_VRAM",
+        virtualAddress: "0x9000",
+        byteLength: 0x1000,
+        kind: "vram",
+      },
+      {
+        name: "NGP_CHARACTER_RAM",
+        virtualAddress: "0xa000",
+        byteLength: 0x2000,
+        kind: "vram",
+      },
+      {
+        name: "NGP_BIOS",
+        virtualAddress: "0xff0000",
+        byteLength: 0x10000,
+        kind: "system-rom",
+      },
+    ],
+    romMetadata: {
+      license: headerBytes.subarray(0, 0x1c).toString("ascii").trim(),
+      start_pc: hex32(startPc),
+      catalog: headerBytes.readUInt16LE(0x20),
+      sub_catalog: headerBytes[0x22]!,
+      mode,
+      color: mode === 0x10,
+      name,
+      rom_bytes: fileBytes,
+    },
+  });
+};
+
 interface ParsedMappingInterval {
   readonly start: bigint;
   readonly end: bigint;
@@ -2982,8 +3157,12 @@ export const formatConsoleTargetSpecTsv = (
     );
   }
   for (const region of admission.memoryRegions) {
-    const executable = region.kind === "ram" || region.kind === "scratchpad";
-    const rwx = `rw${executable ? "x" : "-"}`;
+    const rwx =
+      region.kind === "system-rom"
+        ? "r-x"
+        : region.kind === "ram" || region.kind === "scratchpad"
+          ? "rwx"
+          : "rw-";
     lines.push(
       `mem\t${region.name}\t${region.virtualAddress}\t${region.byteLength}\t${rwx}`,
     );

@@ -22,6 +22,16 @@ const X86_LIMITATIONS: readonly string[] = [
   "Hits retain each source file and mapping; identical addresses in different files are not merged.",
 ];
 
+/** What the TLCS-900/H byte sweep over Neo Geo Pocket code cannot see or assumes. */
+const TLCS900H_LIMITATIONS: readonly string[] = [
+  "Static byte-by-byte TLCS-900/H candidate scan: every offset is decoded as a possible instruction start, so hits can come from data or the middle of another instruction. Register values and real control flow are not tracked, and call arguments are not recovered.",
+  "Decoded: jp/call #16 and #24, calr and conditional jrl (16-bit relative), ld r16,#16 and ld r32,#32 (short and register-prefixed forms), add/adc/sub/sbc/and/xor/or/cp r32,#32, and every operation behind the (#16), (#24) and (PC+d16) memory prefixes, including lda, jp cc and call cc. 8-bit direct (#8) I/O operands, register-indirect and indexed (XRR+d) operands, 8-bit relative jr/djnz, ldx and pushw #16 are not decoded.",
+  "16-bit relative destinations (calr, jrl, (PC+d16)) are reported only inside the 64 KiB page of the following instruction: MAME adds the displacement linearly while the pinned Ghidra TLCS-900/H module wraps it inside the page, and the hardware behavior across a page boundary was not established.",
+  "pointer_word hits are 32-bit little-endian pointers (24-bit address, zero high byte) at any byte offset, and packed 24-bit entries only when the neighbouring 3-byte slot also points into the file's mapped ranges; a lone packed 24-bit pointer is not reported (scan_pointer_table with pointer_size 3 reads a known table). Tables of bank/offset pairs, 16-bit offsets from a base, or compressed data are not found. Values are compared as stored; aliases of the 24-bit bus (bits 24-31 set) are not folded.",
+  "Indirect runtime calculations, self-modifying/compressed code and code copied to RAM remain unresolved. A match does not establish runtime execution.",
+  "Hits retain each source file and mapping; identical addresses in different files are not merged.",
+];
+
 /** Report the selected decoder's coverage rather than MIPS assumptions for every CPU. */
 export const codeReferenceLimitations = (
   architecture: CodeReferenceArchitecture,
@@ -29,6 +39,7 @@ export const codeReferenceLimitations = (
   if (isMipsCodeReferenceArchitecture(architecture)) return MIPS_LIMITATIONS;
   if (architecture === "x86-16" || architecture === "x86-32")
     return X86_LIMITATIONS;
+  if (architecture === "tlcs900h") return TLCS900H_LIMITATIONS;
   const decoder =
     architecture === "sh2-be" || architecture === "sh4-le"
       ? "Static aligned 16-bit SuperH sweep with selected PC-literal loads, moves, immediate additions and branches. Call arguments require an available decoded delay slot. Unmodelled instructions discard register constants."

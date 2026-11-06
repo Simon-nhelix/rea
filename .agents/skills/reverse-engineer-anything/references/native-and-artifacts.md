@@ -691,9 +691,9 @@ ID when the inspection returned a summary.
 
 ## Console ROMs and game localization
 
-REA admits 17 console ROM and executable formats (`psx-exe`, `ps2-elf`,
+REA admits 18 console ROM and executable formats (`psx-exe`, `ps2-elf`,
 `psp`, `ps3`, `xbox`, `gc-dol`, `gba`, `nds`, `saturn`, `md`, `snes`, `pce`,
-`nes`, `gb`, `wsc`, `dc-bin`, `n64`) and configures architecture/bank memory maps (plus GBA
+`nes`, `gb`, `wsc`, `dc-bin`, `n64`, `ngp`) and configures architecture/bank memory maps (plus GBA
 hardware IO register symbols `REG_*`) when opening in headless Ghidra.
 Raw Dreamcast binaries other than `1ST_READ.BIN` need explicit `dc-bin` selection.
 
@@ -725,6 +725,15 @@ cartridge-image coordinates, not the RDRAM addresses the game later DMAs it
 to. The PI cartridge window (`0xb0000000`), TLB segments and RSP microcode are
 not modeled. Code-reference scans of N64 software use the `mips-be` scanner
 variant; local string/table tools take big-endian pointer settings.
+
+Neo Geo Pocket / Color cartridges (`.ngp`, `.ngc`, `.npc`, or the SNK license
+text at offset 0) open as `ngp`: the first 2 MiB at `0x200000`, a 32 Mbit
+cartridge's second 2 MiB at `0x800000`, entry from the header start PC.
+Ghidra needs the separately installed `TLCS900H:LE:32:default` language (see
+`bridge/ghidra/processors/tlcs900h`); its pseudocode is provisional.
+`find_code_references` takes `architecture: "tlcs900h"`; hits are byte-sweep
+candidates. Pointer tables are 32-bit (`pointer_size: 4`) or packed 24-bit
+(`pointer_size: 3`) little-endian CPU addresses.
 
 Four specialized workflows support console ROM string extraction, pointer table
 analysis, and code cave discovery:

@@ -10,6 +10,7 @@ import {
   unswapN64Bytes,
 } from "./consoleRom.js";
 import { sampleLinearProgram } from "../../tests/fixtures/dos/linearExecutable.js";
+import { ngpCartridge } from "../../tests/fixtures/ngp/cartridge.js";
 
 describe("consoleRom", () => {
   it("auto-detects PS-X EXE header and parses load/entry/text_size", () => {
@@ -845,6 +846,145 @@ describe("consoleRom Nintendo 64", () => {
         fileBytes: 0x1000,
       }).ok,
     ).toBe(false);
+  });
+});
+
+describe("consoleRom Neo Geo Pocket", () => {
+  it("detects either SNK license text and the cartridge suffixes", () => {
+    for (const license of ["copyright", "licensed"] as const) {
+      const rom = ngpCartridge({ license });
+      expect(
+        detectConsoleFormatFromHeader(rom, rom.length, "/roms/a.bin"),
+      ).toBe("ngp");
+    }
+    const plain = Buffer.alloc(0x40);
+    for (const suffix of [".ngp", ".ngc", ".npc"])
+      expect(
+        detectConsoleFormatFromHeader(plain, 0x40, `/roms/game${suffix}`),
+      ).toBe("ngp");
+    expect(
+      detectConsoleFormatFromHeader(plain, 0x40, "/roms/game.bin"),
+    ).toBeUndefined();
+  });
+
+  it("maps a color cartridge at 0x200000 with the header start PC", () => {
+    const rom = ngpCartridge({ startPc: 0x200123, name: "UNITRON" });
+    const admitted = admitConsoleTarget({
+      format: "ngp",
+      headerBytes: rom,
+      fileBytes: rom.length,
+    });
+    expect(admitted.ok).toBe(true);
+    if (!admitted.ok) return;
+    expect(admitted.value).toMatchObject({
+      format: "ngp",
+      architecture: "tlcs900h",
+      ghidraLanguageId: "TLCS900H:LE:32:default",
+      loader: "BinaryLoader",
+      loadBase: "0x200000",
+      entryPoint: "0x200123",
+      fileMappings: [
+        {
+          name: "NGP_ROM_LOW",
+          virtualAddress: "0x200000",
+          fileOffset: 0,
+          byteLength: rom.length,
+          executable: true,
+          writable: false,
+        },
+      ],
+      romMetadata: {
+        license: "LICENSED BY SNK CORPORATION",
+        start_pc: "0x200123",
+        catalog: 0x42,
+        sub_catalog: 1,
+        mode: 0x10,
+        color: true,
+        name: "UNITRON",
+        rom_bytes: rom.length,
+      },
+    });
+    expect(
+      admitted.value.memoryRegions.map((region) => [
+        region.name,
+        region.virtualAddress,
+        region.byteLength,
+        region.kind,
+      ]),
+    ).toEqual([
+      ["NGP_IO", "0x0", 0x100, "mmio"],
+      ["NGP_WORK_RAM", "0x4000", 0x3000, "ram"],
+      ["NGP_Z80_SHARED_RAM", "0x7000", 0x1000, "ram"],
+      ["NGP_K2GE_REG", "0x8000", 0x1000, "mmio"],
+      ["NGP_SCROLL_VRAM", "0x9000", 0x1000, "vram"],
+      ["NGP_CHARACTER_RAM", "0xa000", 0x2000, "vram"],
+      ["NGP_BIOS", "0xff0000", 0x10000, "system-rom"],
+    ]);
+    expect(resolveConsoleVirtualAddress(admitted.value, 0x1234)).toBe(
+      "0x201234",
+    );
+    expect(resolveConsoleFileOffset(admitted.value, 0x201234)).toBe(0x1234);
+    expect(resolveConsoleFileOffset(admitted.value, 0x800000)).toBeNull();
+    const tsv = formatConsoleTargetSpecTsv(admitted.value);
+    expect(tsv).toContain("meta\tngp\tTLCS900H:LE:32:default\t0x200123");
+    expect(tsv).toContain("mem\tNGP_BIOS\t0xff0000\t65536\tr-x");
+    expect(tsv).toContain("mem\tNGP_WORK_RAM\t0x4000\t12288\trwx");
+    expect(tsv).toContain("mem\tNGP_K2GE_REG\t0x8000\t4096\trw-");
+  });
+
+  it("puts the second 2 MiB of a 32 Mbit cartridge at 0x800000", () => {
+    const bytes = 0x400000;
+    const rom = ngpCartridge({ bytes, startPc: 0x800010, color: false });
+    const admitted = admitConsoleTarget({
+      format: "ngp",
+      headerBytes: rom.subarray(0, 0x1000),
+      fileBytes: bytes,
+    });
+    expect(admitted.ok).toBe(true);
+    if (!admitted.ok) return;
+    expect(admitted.value.entryPoint).toBe("0x800010");
+    expect(admitted.value.romMetadata.color).toBe(false);
+    expect(admitted.value.fileMappings).toEqual([
+      expect.objectContaining({
+        name: "NGP_ROM_LOW",
+        virtualAddress: "0x200000",
+        fileOffset: 0,
+        byteLength: 0x200000,
+      }),
+      expect.objectContaining({
+        name: "NGP_ROM_HIGH",
+        virtualAddress: "0x800000",
+        fileOffset: 0x200000,
+        byteLength: 0x200000,
+      }),
+    ]);
+    expect(resolveConsoleFileOffset(admitted.value, 0x9fffff)).toBe(0x3fffff);
+    expect(resolveConsoleFileOffset(admitted.value, 0x400000)).toBeNull();
+    expect(resolveConsoleVirtualAddress(admitted.value, 0x200010)).toBe(
+      "0x800010",
+    );
+  });
+
+  it("rejects missing license text, oversize files and unmapped start PCs", () => {
+    const admit = (rom: Buffer, fileBytes = rom.length, entryPoint?: string) =>
+      admitConsoleTarget({
+        format: "ngp",
+        headerBytes: rom,
+        fileBytes,
+        ...(entryPoint === undefined ? {} : { entryPoint }),
+      });
+    const unlicensed = ngpCartridge();
+    unlicensed.write("SOMETHING ELSE", 0, "ascii");
+    expect(admit(unlicensed).ok).toBe(false);
+    expect(admit(ngpCartridge(), 0x400001).ok).toBe(false);
+    const stray = ngpCartridge({ startPc: 0x00ff1800 });
+    const rejected = admit(stray);
+    expect(rejected.ok).toBe(false);
+    if (!rejected.ok)
+      expect(rejected.error.reason).toContain("0xff1800 is not inside");
+    const explicit = admit(stray, stray.length, "0x200040");
+    expect(explicit.ok && explicit.value.entryPoint).toBe("0x200040");
+    expect(admit(ngpCartridge().subarray(0, 0x20), 0x20).ok).toBe(false);
   });
 });
 
