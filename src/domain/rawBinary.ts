@@ -19,7 +19,8 @@ export const BINARY_ARCHITECTURES = [
 export const binaryArchitectureSchema = z.enum(BINARY_ARCHITECTURES);
 export type RawBinaryArchitecture = (typeof BINARY_ARCHITECTURES)[number];
 
-const RAW_BINARY_ENTRY_POINT = /^0x[0-9A-Fa-f]{1,16}$/u;
+/** Caller-supplied hexadecimal address of at most 64 bits, such as 0x08000000. */
+export const RAW_BINARY_ENTRY_POINT = /^0x[0-9A-Fa-f]{1,16}$/u;
 
 /** Hexadecimal address at which instruction decoding begins. */
 export const rawBinaryEntryPointSchema = z

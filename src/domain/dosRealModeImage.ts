@@ -1,4 +1,4 @@
-import { parseDosMzHeader } from "./dosMz.js";
+import { parseMzHeaderEvidence } from "./dosMz.js";
 import { validateDosComLength } from "./dosCom.js";
 import { err, ok, type Result } from "./result.js";
 
@@ -61,7 +61,7 @@ export const parseDosRealModeImage = (
       overlayBytes: 0,
     });
   }
-  const parsed = parseDosMzHeader(bytes);
+  const parsed = parseMzHeaderEvidence(bytes).dos;
   if (!parsed.ok) return parsed;
   const header = parsed.value;
   const relocations: DosRealModeRelocation[] = [];

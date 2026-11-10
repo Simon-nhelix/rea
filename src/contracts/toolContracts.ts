@@ -6,6 +6,7 @@ import { WASM_TOOL_CONTRACTS } from "./wasm/wasmToolContracts.js";
 import { APK_SIGNATURE_TOOL_CONTRACTS } from "./apkSignature/apkSignatureToolContracts.js";
 import { EVM_TOOL_CONTRACTS } from "./evm/evmToolContracts.js";
 import { DESKTOP_APPLICATION_TOOL_CONTRACTS } from "./desktopApplicationToolContracts.js";
+import { DESKTOP_BUILD_TOOL_CONTRACTS } from "./desktopBuildToolContracts.js";
 import { GO_TOOL_CONTRACTS } from "./go/goToolContracts.js";
 import { MODEL_TOOL_CONTRACTS } from "./model/modelToolContracts.js";
 import { IL2CPP_TOOL_CONTRACTS } from "./il2cpp/il2cppToolContracts.js";
@@ -13,6 +14,7 @@ import { RUST_TOOL_CONTRACTS } from "./rust/rustToolContracts.js";
 import { ROM_CODE_REFERENCE_TOOL_CONTRACTS } from "./romCodeReferenceToolContracts.js";
 import { PYTHON_PYC_TOOL_CONTRACTS } from "./python/pythonPycToolContracts.js";
 import { ERLANG_BEAM_TOOL_CONTRACTS } from "./erlang/beamToolContracts.js";
+import { V8_CODE_CACHE_TOOL_CONTRACTS } from "./v8/v8CodeCacheToolContracts.js";
 import { SQLITE_TOOL_CONTRACTS } from "./sqlite/sqliteToolContracts.js";
 import { ANALYSIS_VIEW_TOOL_CONTRACTS } from "./analysisViewToolContracts.js";
 import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "./native/binaryDiagnosticsToolContracts.js";
@@ -63,6 +65,7 @@ export const TOOL_CONTRACTS = [
   ...RUST_TOOL_CONTRACTS,
   ...PYTHON_PYC_TOOL_CONTRACTS,
   ...ERLANG_BEAM_TOOL_CONTRACTS,
+  ...V8_CODE_CACHE_TOOL_CONTRACTS,
   ...WASM_TOOL_CONTRACTS,
   ...APK_SIGNATURE_TOOL_CONTRACTS,
   ...SQLITE_TOOL_CONTRACTS,
@@ -86,6 +89,7 @@ export const TOOL_CONTRACTS = [
   ...WEB_RUNTIME_TOOL_CONTRACTS,
   ...WEB_NETWORK_CAPTURE_TOOL_CONTRACTS,
   ...ENVIRONMENT_TOOL_CONTRACTS,
+  ...DESKTOP_BUILD_TOOL_CONTRACTS,
   ...JAVASCRIPT_RECOVERY_TOOL_CONTRACTS,
   ...SESSION_TOOL_CONTRACTS,
   ...CUTTER_TOOL_CONTRACTS,

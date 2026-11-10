@@ -7,13 +7,14 @@ import { ghidraProfileInstallationHost as host } from "./GhidraInstallation.fixt
 import { GhidraProvider } from "./GhidraProvider.js";
 
 // Digests commit to the current shared policy, including the instruction
-// status, load-image relocation-symbol and procedure search revisions that
-// prevent reuse of snapshots with earlier results. The raw lane also commits
-// its file-offset-zero load address (v5), so a load-address change is a new profile.
+// status, load-image relocation-symbol, procedure search, byte-search and
+// bit-field base-type and inventory-search revisions that prevent reuse of snapshots with earlier
+// results. The raw lane also commits its file-offset-zero load address (v5),
+// so a load-address change is a new profile.
 const RAW_DIGESTS = {
-  "6502": "d74f37861a50954ff6727e3f786214210c56c6df960c7bb1ab03c996a11c2988",
+  "6502": "a30440b3a605126ea5c823f166fc1d46501122c550fda75775f58085545167ce",
   "x86-disabled-analyzer":
-    "0d36d30f69a51712e152aecf6bfb4d009ece16c1bc36566f543ebfa168c828f8",
+    "36aec677a5db8a779df97e67cc4370ee361537205dd9be34e20a862da261cf23",
 } as const;
 
 const configFor = (environment: NodeJS.ProcessEnv) => {
@@ -50,7 +51,14 @@ describe("raw-binary analysis profile digest", () => {
       load_image_evidence: "independent-raw-load-entry-context-v5",
       load_image_observations:
         "source-mappings-entry-context-relocation-symbol-v3",
-      instruction_status: "unlisted-address-without-decode-v1",
+      instruction_status: "unlisted-and-containing-code-data-v3",
+      inventory_search_projection: "provider-inventory-facts-v1",
+      value_flow_effect_scope: "pcode-load-store-explicit-v1",
+      byte_search_boundary: "contiguous-eligible-initialized-blocks-v1",
+      byte_search_coverage: "separate-loaded-overlays-v1",
+      data_type_observations: "bit-field-base-and-lookup-v1",
+      instruction_references:
+        "exact-address-incoming-without-synthetic-entry-v3",
       analyzer_preset: "ghidra-default",
     });
   });
@@ -70,6 +78,9 @@ describe("raw-binary analysis profile digest", () => {
       RAW_DIGESTS["x86-disabled-analyzer"],
     );
     expect(resolved.value.profile?.parameters).toMatchObject({
+      inventory_search_projection: "provider-inventory-facts-v1",
+      value_flow_effect_scope: "pcode-load-store-explicit-v1",
+      byte_search_coverage: "separate-loaded-overlays-v1",
       analysis_options: {
         disabled_analyzers: ["Aggressive Instruction Finder"],
       },
