@@ -170,7 +170,7 @@ const observeGhidraJava = async (
         sweepTokenOwnedProcesses: true,
       },
       {
-        timeoutMs: options.timeoutMs ?? 5000,
+        timeoutMs: options.timeoutMs ?? 15000,
         diagnosticBytes: JAVA_PROBE_MAX_OUTPUT_BYTES,
         acceptNonZeroExit: true,
         observeCompleted: (snapshot) => {

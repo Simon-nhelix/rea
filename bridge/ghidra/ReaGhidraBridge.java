@@ -2288,7 +2288,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return GSON.toJsonTree(canonicalAddress(resolveProcedure(requireString(params, "procedure")).getEntryPoint()));
     }
 
-    private JsonObject containingProcedure(JsonObject params) {
+    private JsonObject containingProcedure(JsonObject params) throws Exception {
         requireKeys(params, Set.of("document", "address"));
         requireDocument(params);
         Address query = requireAddress(params, "address");
@@ -2535,6 +2535,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
         if (address == null)
             throw new RequestFailure("not_found", "Unknown Ghidra procedure name or address: " + value);
         Function function = functionAtOrContaining(address);
+        if (function == null && isRawBinaryProgram()) {
+            function = ensureConsoleProcedureAt(address);
+        }
         if (function == null)
             // Other procedure operations retain their analysis-address semantics.
             throw new RequestFailure("not_found", "No procedure exists at the requested address: " + value +
@@ -2562,6 +2565,12 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return currentProgram
             .getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
             .getBoolean("REA console prepared", false);
+    }
+
+    private boolean isRawBinaryProgram() {
+        return currentProgram
+            .getOptions(ghidra.program.model.listing.Program.PROGRAM_INFO)
+            .getBoolean("REA raw binary prepared", false);
     }
 
     private static boolean isConsoleMirrorBlock(MemoryBlock block) {
@@ -3900,7 +3909,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return coverage;
     }
 
-    private boolean unrepresentedCaller(Reference reference, Set<Function> callers) {
+    private boolean unrepresentedCaller(Reference reference, Set<Function> callers) throws Exception {
         if (!reference.getReferenceType().isCall()) return false;
         Function caller = functionAtOrContaining(reference.getFromAddress());
         return caller == null || !callers.contains(caller);
@@ -4046,7 +4055,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             unresolved = includeUnresolvedSites ? new TreeMap<>() : null;
         }
 
-        void observe(Reference reference) {
+        void observe(Reference reference) throws Exception {
             if (!reference.getReferenceType().isCall()) return;
             // Reference identity follows the same containing-function owner as referenceEdge.
             Function target = functionAtOrContaining(reference.getToAddress());
@@ -4212,7 +4221,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return scope;
     }
 
-    private JsonArray referenceEdges(List<Reference> references) {
+    private JsonArray referenceEdges(List<Reference> references) throws Exception {
         JsonArray result = new JsonArray();
         for (Reference reference : references) {
             result.add(referenceEdge(reference));
@@ -4220,7 +4229,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return result;
     }
 
-    private JsonObject referenceEdge(Reference reference) {
+    private JsonObject referenceEdge(Reference reference) throws Exception {
         JsonObject result = new JsonObject();
         result.addProperty("source_address", canonicalAddress(reference.getFromAddress()));
         result.addProperty("target_address", canonicalAddress(reference.getToAddress()));

@@ -4336,6 +4336,104 @@ describe("Ghidra disabled analyzer applicability per program", () => {
   });
 });
 
+describe("Ghidra console analyzer preset readback", () => {
+  const consoleAnalyzerSession = async (
+    setting: string | undefined,
+    report: GhidraDisabledAnalyzerReport | undefined,
+  ) => {
+    const header = Buffer.alloc(0x4010);
+    header.write("NES\x1a", "ascii");
+    header[4] = 1;
+    const admission = admitConsoleTarget({
+      format: "nes",
+      headerBytes: header,
+      fileBytes: header.length,
+    });
+    if (!admission.ok) throw new Error(admission.error.reason);
+    const target: BinaryTarget = {
+      path: "/fixture/game.nes",
+      sha256: "a".repeat(64),
+      kind: "executable",
+      format: "nes",
+      architecture: admission.value.architecture,
+      availableArchitectures: [admission.value.architecture],
+      entryPoint: admission.value.entryPoint,
+      entryPointSource: admission.value.entryPointSource,
+      consoleRom: admission.value,
+    };
+    const counts = { starts: 0, closes: 0 };
+    const ghidra = configuredProvider(
+      setting === undefined ? {} : { REA_GHIDRA_DISABLED_ANALYZERS: setting },
+      () => ({
+        start: () => {
+          counts.starts++;
+          return Promise.resolve(
+            ok({
+              ...sessionInfo(),
+              ...(report === undefined ? {} : { disabled_analyzers: report }),
+            }),
+          );
+        },
+        callTool: () => Promise.resolve(ok(null)),
+        close: () => {
+          counts.closes++;
+          return Promise.resolve(ok(null));
+        },
+      }),
+    );
+    const resolved = await ghidra.resolveAnalysisProfile(target);
+    if (!resolved.ok || resolved.value.profile === null)
+      throw new Error("expected a bound console profile");
+    return {
+      counts,
+      client: ghidra.createClient(target, resolved.value.profile),
+    };
+  };
+
+  it.each([
+    [
+      "only the console preset",
+      undefined,
+      analyzerReport(
+        ["Function ID", "disabled"],
+        ["Embedded Media", "not_applicable"],
+      ),
+    ],
+    [
+      "configured analyzers before the console preset",
+      "Decompiler Switch Analysis,Function ID",
+      analyzerReport(
+        ["Decompiler Switch Analysis", "disabled"],
+        ["Function ID", "disabled"],
+        ["Embedded Media", "disabled"],
+      ),
+    ],
+  ])(
+    "accepts a console ROM report covering %s",
+    async (_label, setting, report) => {
+      const { counts, client } = await consoleAnalyzerSession(setting, report);
+      const health = await client.execute("health", {});
+      if (!health.ok) throw health.error;
+      expect(counts.starts).toBe(1);
+      await client.close();
+    },
+  );
+
+  it.each([
+    ["no analyzer report", undefined],
+    [
+      "a report missing a console preset analyzer",
+      analyzerReport(["Function ID", "disabled"]),
+    ],
+  ])("fails closed on a console ROM with %s", async (_label, report) => {
+    const { counts, client } = await consoleAnalyzerSession(undefined, report);
+    const failed = await client.execute("health", {});
+    expect(failed.ok).toBe(false);
+    if (!failed.ok) expect(failed.error._tag).toBe("ProviderAdapterError");
+    expect(counts).toEqual({ starts: 1, closes: 1 });
+  });
+});
+
 type Handshake = Partial<GhidraSessionInfo>;
 const uncommittedSeeds: Handshake = {
   analysis_seeds: {

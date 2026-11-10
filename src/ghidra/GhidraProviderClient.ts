@@ -703,6 +703,7 @@ export const createGhidraProviderClient = (input: {
           disabledAnalyzers,
           info.disabled_analyzers,
           operation,
+          optionalDisabledAnalyzers,
         ) ??
         (callingConventionReason === undefined
           ? undefined

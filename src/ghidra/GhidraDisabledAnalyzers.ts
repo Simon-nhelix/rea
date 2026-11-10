@@ -37,12 +37,26 @@ export const ghidraDisabledAnalyzerPreset = (
   entries: readonly string[],
 ): string => `ghidra-default+disabled:${entries.join(",")}`;
 
+/**
+ * Names the options script reports: committed names first, then optional
+ * preset names not already listed, matching ReaGhidraAnalysisOptions.
+ */
+const expectedDisabledAnalyzerNames = (
+  strict: readonly string[] | undefined,
+  optional: readonly string[] | undefined,
+): readonly string[] | undefined => {
+  const names = [...new Set([...(strict ?? []), ...(optional ?? [])])];
+  return names.length === 0 ? undefined : names;
+};
+
 /** Fail closed when the session did not account for exactly the committed names. */
 export const ghidraDisabledAnalyzerFailure = (
-  committed: readonly string[] | undefined,
+  strict: readonly string[] | undefined,
   report: GhidraDisabledAnalyzerReport | undefined,
   operation: AnalysisOperation,
+  optional?: readonly string[],
 ): ProviderAdapterError | undefined => {
+  const committed = expectedDisabledAnalyzerNames(strict, optional);
   if (committed === undefined && report === undefined) return undefined;
   const reason =
     committed === undefined

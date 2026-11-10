@@ -1681,7 +1681,7 @@ export const searchRomStringsInputSchema = z.strictObject({
     .number()
     .int()
     .min(1)
-    .max(200)
+    .max(10_000)
     .default(50)
     .describe("Maximum number of string matches to return."),
   resolve_xrefs: z
@@ -2490,7 +2490,7 @@ export const findCodeCavesInputSchema = z.strictObject({
     .number()
     .int()
     .min(1)
-    .max(200)
+    .max(10_000)
     .default(32)
     .describe(
       "Maximum number of candidate code caves to return, sorted largest first.",

@@ -299,7 +299,11 @@ const parseHexAddressBigInt = (
   raw: string,
 ): Result<bigint, AnalysisError> => {
   const trimmed = raw.trim();
-  const normalized = /^0x/iu.test(trimmed) ? trimmed : `0x${trimmed}`;
+  const unsigned =
+    field === "base_address" && trimmed.startsWith("-")
+      ? trimmed.slice(1).trim()
+      : trimmed;
+  const normalized = /^0x/iu.test(unsigned) ? unsigned : `0x${unsigned}`;
   if (!/^0x[0-9a-fA-F]+$/u.test(normalized)) {
     return err(
       new AnalysisInputError(operation, {
@@ -1214,7 +1218,7 @@ export const executeSearchRomStrings = async (
         ...(input.start_address === undefined
           ? {}
           : { start: input.start_address }),
-        limit: input.max_results,
+        limit: Math.min(input.max_results, 1000),
         ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
       },
       signal,
@@ -1320,7 +1324,11 @@ export const executeSearchRomStrings = async (
     });
   }
 
-  if (input.start_address === undefined && input.start_offset === undefined) {
+  if (
+    localRom === undefined &&
+    input.start_address === undefined &&
+    input.start_offset === undefined
+  ) {
     return err(
       new AnalysisInputError("search_rom_strings", {
         userMessage:
@@ -1330,7 +1338,7 @@ export const executeSearchRomStrings = async (
   }
 
   if (localRom !== undefined) {
-    const plan = planLocalRange(localRom, prepared, input, false);
+    const plan = planLocalRange(localRom, prepared, input, true);
     if (!plan.ok) return plan;
     const { slice, startOffset, sliceMayContinue } = plan.value;
     const page = selectRangePage(plan.value.scan, input);

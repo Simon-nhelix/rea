@@ -316,7 +316,7 @@ export const registerRomHackingCommands = (
         .number()
         .int()
         .min(1)
-        .max(200)
+        .max(10_000)
         .default(50)
         .describe("Maximum number of string matches to return"),
       resolveXrefs: z
@@ -953,7 +953,7 @@ export const registerRomHackingCommands = (
         .number()
         .int()
         .min(1)
-        .max(200)
+        .max(10_000)
         .default(32)
         .describe("Maximum number of candidate caves to return"),
       resolveXrefs: z

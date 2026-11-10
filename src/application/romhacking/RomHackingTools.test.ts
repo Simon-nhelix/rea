@@ -886,6 +886,50 @@ describe("RomHackingTools P1 orphan strings and search control codes", () => {
       expect(searchData.matches[0]?.text).toBe("魔{COLOR}法");
       expect(searchData.matches[0]?.byte_length).toBe(7);
       expect(searchData.matches[0]?.character_length).toBe(2);
+
+      const wholeFileRes = await executeSearchRomStrings(
+        countingAnalysis,
+        searchInput({
+          encoding: "sjis",
+          min_length: 2,
+          terminator_byte: 0x00,
+          max_results: 1000,
+        }),
+        undefined,
+        target,
+      );
+      expect(wholeFileRes.ok).toBe(true);
+      if (!wholeFileRes.ok) return;
+      const wholeFileData = wholeFileRes.value as {
+        matches: Array<{ file_offset: number; text: string }>;
+      };
+      expect(
+        wholeFileData.matches.some(
+          (m) => m.file_offset === 0x20 && m.text === "勇者",
+        ),
+      ).toBe(true);
+
+      const signedBaseScan = await executeScanPointerTable(
+        countingAnalysis,
+        {
+          table_offset: 0,
+          count: 1,
+          start_index: 0,
+          pointer_size: 2,
+          endian: "little",
+          base_address: "-0x0",
+          encoding: "sjis",
+          terminator_byte: 0x00,
+          preview_bytes: 32,
+          resolve_xrefs: false,
+          include_manuscript: false,
+          include_hex: false,
+          manuscript_only: false,
+        },
+        undefined,
+        target,
+      );
+      expect(signedBaseScan.ok).toBe(true);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
