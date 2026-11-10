@@ -513,6 +513,64 @@ describe("call argument provenance", () => {
     },
   );
 
+  it.each([
+    ["da02061ae17c72044a0b000900002000", "sts macl, mov #imm, add #imm"],
+    ["da02021700172f264a0b000900002000", "mul.l, stc, mov.l Rm,@-Rn store"],
+  ])(
+    "keeps a SuperH callee register across instructions that do not write it (%s)",
+    (hex) => {
+      const bytes = Buffer.from(hex, "hex");
+      const hits = scanCodeRegion(
+        "sh2-be",
+        {
+          file: "f",
+          bytes,
+          fileOffset: 0,
+          length: bytes.length,
+          address: 0x1000,
+        },
+        [{ address: 0x2000, length: 1 }],
+        ALL,
+      );
+      const call = hits.find((h) => h.kind === "call");
+      expect(call?.address).toBe(0x1008);
+      expect(call?.register).toBe("r10");
+    },
+  );
+
+  it("keeps a SuperH callee register across a conditional branch and a second call", () => {
+    // mov.l @(pc),r10 ; jsr @r10 ; nop ; bt +2 ; mov.l @(pc),r1 ; jsr @r1 ; nop ; jsr @r10 ; nop ; pool
+    const hex =
+      "da04" +
+      "4a0b" +
+      "0009" +
+      "8901" +
+      "d103" +
+      "410b" +
+      "0009" +
+      "4a0b" +
+      "0009" +
+      "0009" +
+      "00002000" +
+      "00003000";
+    const bytes = Buffer.from(hex, "hex");
+    const hits = scanCodeRegion(
+      "sh2-be",
+      {
+        file: "f",
+        bytes,
+        fileOffset: 0,
+        length: bytes.length,
+        address: 0x1000,
+      },
+      [{ address: 0x2000, length: 1 }],
+      ALL,
+    );
+    expect(hits.filter((h) => h.kind === "call").map((h) => h.address)).toEqual(
+      [0x1002, 0x100e],
+    );
+  });
+
   it("forgets a SuperH indirect callee overwritten by an unknown memory load", () => {
     const bytes = Buffer.from("d0026002400b00090000000000002000", "hex");
     const hits = scanCodeRegion(

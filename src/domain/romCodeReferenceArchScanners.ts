@@ -92,6 +92,74 @@ const snapshotArgs = (
   return any ? out : undefined;
 };
 
+/**
+ * Forget only the general registers an SH-2 instruction may write.
+ *
+ * Callee addresses are loaded into a callee-saved register (r8..r14) once and
+ * called many times, with status stores (`sts macl,Rn`), immediate moves
+ * (`mov #imm,Rn`) and arithmetic in between. Forgetting every constant at each
+ * unmodelled instruction lost 16 of 50 call sites that a Saturn runtime trace
+ * confirmed (Dragon Force II, 2026-11-10). Each format below names the
+ * registers it writes; stores, compares and multiply-accumulate writes to
+ * MACH/MACL leave the general registers alone. Unknown encodings forget Rn.
+ */
+const forgetSuperHWrites = <T>(insn: number, regs: (T | undefined)[]): void => {
+  const top4 = (insn >>> 12) & 0xf;
+  const rn = (insn >>> 8) & 0xf;
+  const rm = (insn >>> 4) & 0xf;
+  const low4 = insn & 0xf;
+  const forget = (...which: readonly number[]): void => {
+    for (const r of which) regs[r] = undefined;
+  };
+  switch (top4) {
+    case 0x0:
+      // stores @(R0,Rn) and mul.l write memory/MACL; mac.l post-increments both
+      if (low4 >= 0x4 && low4 <= 0x7) return;
+      if (low4 === 0xf) return forget(rn, rm);
+      if (low4 === 0x8 || low4 === 0xb || low4 === 0x1) return; // clrt/sett/clrmac/sleep/div0u-free
+      if (low4 === 0x9 && (insn & 0xff) !== 0x29) return; // nop, div0u; movt Rn falls through
+      return forget(rn); // stc, sts, movt, mov.x @(R0,Rm),Rn and unknown encodings
+    case 0x1:
+      return; // mov.l Rm,@(disp,Rn)
+    case 0x2:
+      if (
+        low4 <= 0x2 ||
+        low4 === 0x7 ||
+        low4 === 0x8 ||
+        low4 === 0xc ||
+        low4 >= 0xe
+      )
+        return;
+      return forget(rn); // mov.x Rm,@-Rn, and/xor/or, xtrct
+    case 0x3:
+      if ([0x0, 0x2, 0x3, 0x5, 0x6, 0x7, 0xd].includes(low4)) return; // cmp/*, dmul*
+      return forget(rn); // div1, sub*, add*
+    case 0x4:
+    case 0x5:
+    case 0x7:
+    case 0x9:
+    case 0xe:
+      return forget(rn);
+    case 0x6:
+      // loads and ALU write Rn; post-increment loads also write Rm
+      if (low4 >= 0x4 && low4 <= 0x6) return forget(rn, rm);
+      return forget(rn);
+    case 0x8:
+      // bt/bf keep the fall-through constants; mov.x @(disp,Rm),R0 writes r0
+      if (rn === 0x4 || rn === 0x5) return forget(0);
+      return;
+    case 0xc:
+      // loads from GBR, mova, and/xor/or #imm write r0; stores and memory ops do not
+      if (rn >= 0x4 && rn <= 0x7) return forget(0);
+      if (rn >= 0x9 && rn <= 0xb) return forget(0);
+      return;
+    case 0xf:
+      return forget(rn, rm); // SH-4 FPU moves may post-increment/pre-decrement
+    default:
+      return forget(rn);
+  }
+};
+
 /** Scan a SuperH region (`sh2-be` for Saturn, `sh4-le` for Dreamcast). */
 export const scanSuperHRegion = (
   region: ScanRegion,
@@ -264,18 +332,20 @@ export const scanSuperHRegion = (
         }
       }
       nextDelay = isCall ? "call" : "reset";
-    } else if (insn === 0x000b) {
-      // rts
+    } else if (insn === 0x000b || insn === 0x002b) {
+      // rts / rte
       nextDelay = "reset";
-    } else if (top4 === 0x6) {
-      // Unmodelled loads/ALU operations write Rn; postincrement loads also write Rm.
-      regs[rn] = undefined;
-      if ([4, 5, 6].includes(insn & 0xf)) regs[rm] = undefined;
-    } else if (top4 === 0x4) {
-      regs[rn] = undefined;
+    } else if (
+      top4 === 0x0 &&
+      ((insn & 0xff) === 0x03 || (insn & 0xff) === 0x23)
+    ) {
+      // bsrf Rn / braf Rn: PC-relative through a register value we do not follow
+      nextDelay = (insn & 0xff) === 0x03 ? "call" : "reset";
+    } else if (top4 === 0xc && (insn & 0x0f00) === 0x0300) {
+      // trapa #imm: a system call clobbers the caller-saved registers
+      for (let r = 0; r <= 7; r++) regs[r] = undefined;
     } else if (insn !== 0x0009) {
-      // Do not carry constants through instructions or control flow we cannot model.
-      regs.fill(undefined);
+      forgetSuperHWrites(insn, regs);
     }
 
     if (pendingDelay !== undefined) {
