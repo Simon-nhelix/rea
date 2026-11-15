@@ -743,17 +743,26 @@ For headerless DOS COM, explicitly open with `format: "dos-com"` (CLI
 analysis: the entry is `0x10100`, file offset zero, with imposed real-mode segment
 context. PSP/stack/device state remains unmodeled. See [DOS guide](https://github.com/morluto/rea/blob/main/docs/providers/ghidra-dos.md).
 
+DOS/4GW-style LE/LX programs open as `dos-le` (32-bit flat, objects at their
+relocation bases, internal fixups applied). For localization scans, MZ starts
+at linear `0x10000` with relocations applied and COM at `0x10100`; read
+real-mode far pointer tables with `pointer_form: "x86-far"` and near tables
+with `base_address` = DS * 16. `find_code_references` takes `architecture`
+`x86-16` (optional `data_segment`) or `x86-32`; its hits are byte-sweep
+candidates to confirm in Ghidra.
+
 Use `inspect_byte_entropy` to triage high- and low-entropy ranges before extraction.
 
 For other headerless images (embedded firmware without ELF/Mach-O/PE/MZ
 headers), open with `format: "raw-binary"`, `architecture` (`x86`, `x86_64`,
-`arm`, `arm64`, `6502`, or `m68k`), and `entry_point` (`0x` hex). File offset 0 is mapped at
-that address. Hopper and IDA refuse this interpretation; Ghidra uses
+`arm`, `arm64`, `6502`, `huc6280`, or `m68k`), and `entry_point` (`0x` hex). Optional
+`load_address` (CLI `--load-address`) maps file offset 0 independently; omission
+defaults to the entry. The entry must be inside the mapped file. Hopper and IDA refuse this interpretation; Ghidra uses
 `BinaryLoader` with a generic language: big-endian for `m68k`, little-endian
-otherwise. Big-endian ARM, Thumb-only, and Cortex-M variants are unsupported.
-`6502` selects NMOS 6502; the entry and complete file mapping must fit within
-`0x0000..0xffff`. 65C02, 65816, cartridge containers, bank switching, and mapper
-semantics are unsupported. `m68k` requires an even entry and decodes the 68040
+otherwise (`huc6280` uses its dedicated experimental language). Big-endian ARM, Thumb-only,
+and Cortex-M variants are unsupported. `6502` selects NMOS 6502; for `6502` and `huc6280`, the entry and
+complete file mapping must fit within `0x0000..0xffff`. 65C02, 65816, cartridge
+containers, bank switching, and mapper semantics are unsupported. `m68k` requires an even entry and decodes the 68040
 superset of the 68000 family; Amiga/Atari containers and vector-table entry
 discovery are unsupported. Windows Ghidra P0 admits raw images only for `6502`. See [raw binary guide](https://github.com/morluto/rea/blob/main/docs/providers/raw-binary.md).
 
@@ -813,6 +822,130 @@ interface equality is not runtime compatibility. CLI accepts complete inline
 Evidence in `rea compare-wasm-interfaces input.json --json`, or exact references
 with `--evidence-bundle /absolute/path/evidence.json`. Use the complete parent
 ID when the inspection returned a summary.
+
+## Console ROMs and game localization
+
+REA admits 18 console ROM and executable formats (`psx-exe`, `ps2-elf`,
+`psp`, `ps3`, `xbox`, `gc-dol`, `gba`, `nds`, `saturn`, `md`, `snes`, `pce`,
+`nes`, `gb`, `wsc`, `dc-bin`, `n64`, `ngp`) and configures architecture/bank memory maps (plus GBA
+hardware IO register symbols `REG_*`) when opening in headless Ghidra.
+Raw Dreamcast binaries other than `1ST_READ.BIN` need explicit `dc-bin` selection.
+
+For SNES, preserve CPU addresses and source file offsets separately. Ordinary
+LoROM/HiROM mirrors are mapped; extended or cartridge-specific layouts remain
+unverified. At an unreachable 65816 entry, obtain E/M/X from a known flow or
+romlab observation and supply exact-address context seeds through
+`REA_GHIDRA_SEED_FILE` before decoding. Do not guess instruction widths from
+opcode patterns or classify raw-byte matches as confirmed references. See the
+[console localization workflow](https://github.com/morluto/rea/blob/main/docs/console-localization.md)
+for seed syntax, optional processor sources, runtime cross-checks and limits.
+Game Boy needs the dedicated SM83 language; PCE uses an experimental HuC6280
+language with bounded T-mode arithmetic and logical block-transfer validation.
+PCE ROM analysis establishes only reset bank0 at `$E000..$FFFF`, not runtime MPR
+windows. For CD-loaded code, capture a paused logical-memory range through
+romlab and open that separate file as `raw-binary` / `huc6280` with its known
+load address and entry. Keep capture SHA-256, source disc/BIOS identities,
+PC/frame/cycle, MPR values and debugger source offsets separately. Snapshot-file
+offsets are not disc offsets. The map stays frozen; `TAM` does not remap it.
+REA neither captures emulator memory nor validates the external capture.
+
+Nintendo 64 images (`.z64`, `.v64`, `.n64`) are admitted from the
+`0x80371240` cartridge signature in any of the three dump byte orders;
+byteswapped and little-endian dumps are normalized to native big-endian bytes
+for analysis while file offsets and digests keep identifying the original
+dump. The whole cartridge is mapped so file offset `0x1000` sits at the header
+boot address (the IPL3 DMA target); code beyond that boot image is shown at
+cartridge-image coordinates, not the RDRAM addresses the game later DMAs it
+to. The PI cartridge window (`0xb0000000`), TLB segments and RSP microcode are
+not modeled. Code-reference scans of N64 software use the `mips-be` scanner
+variant; local string/table tools take big-endian pointer settings.
+
+Neo Geo Pocket / Color cartridges (`.ngp`, `.ngc`, `.npc`, or the SNK license
+text at offset 0) open as `ngp`: the first 2 MiB at `0x200000`, a 32 Mbit
+cartridge's second 2 MiB at `0x800000`, entry from the header start PC.
+Ghidra needs the separately installed `TLCS900H:LE:32:default` language (see
+`bridge/ghidra/processors/tlcs900h`); its pseudocode is provisional.
+`find_code_references` takes `architecture: "tlcs900h"`; hits are byte-sweep
+candidates. Pointer tables are 32-bit (`pointer_size: 4`) or packed 24-bit
+(`pointer_size: 3`) little-endian CPU addresses.
+
+Four specialized workflows support console ROM string extraction, pointer table
+analysis, and code cave discovery:
+
+- `search_rom_strings` (CLI `rea search-rom-strings <path>`): search or scan ROM
+  bytes using `sjis`/`cp932`, `euc-jp`, `utf-8`, `utf-16le`, `utf-16be`, `ascii`,
+  or custom `.tbl` character tables (`table_path` / `table_text`, multi-byte hex
+  keys, control tokens, and `terminator_byte`). Runs directly on local ROM
+  bytes without a disassembler session by default (`resolve_xrefs` defaults to
+  false; CLI `--resolve-xrefs` opts in). Page large result sets with
+  `next_cursor` / `cursor`; raw `bytes_hex` is omitted unless `include_hex` is set.
+  16-bit word text: `sjis-le16` (Shift-JIS code in a little-endian word) and
+  `tile-le16`/`tile-be16` (tilemap words; `.tbl` keys are tile indexes,
+  `tile_mask` default `0x0FFF`, optional `tile_attribute`), with
+  `terminator_word`, `newline_word` and `word_parity` (default both offset
+  parities). Range-scan noise filters: `fullwidth_only`, `min_kana`,
+  `max_level2_kanji_ratio`, `min_text_score` (heuristic `text_score`, shown with
+  `include_score`) and `require_terminator`; `dedupe` returns each distinct byte
+  string once with `occurrences`. The CLI `--output <file>` writes every match
+  as JSON Lines without limits (`--overwrite` replaces an existing file).
+- Unrecognized files and CD images: the CLI ROM commands read a file whose
+  format is not recognized as plain bytes (`source.reason:
+  "format_not_recognized"`), or on request with `--target-format data`;
+  addresses are then file offsets. A `.cue` sheet becomes its first data
+  track's 2048-byte user data, and matches add `sector`, `offset_in_sector`
+  and absolute `lba`. `rea inspect-disc-image <cue|gdi|iso|bin>` reports the track
+  layout, boot headers, ISO files and metadata allocations. Partial allocation
+  coverage suppresses free-gap claims; even complete ISO coverage does not prove
+  raw sectors or font/graphics space unused. `--resolve-lba` always uses absolute
+  disc LBAs, independently of the ISO extent origin. See
+  [console localization](https://github.com/morluto/rea/blob/main/docs/console-localization.md#disc-images-and-unrecognized-files).
+- `discover_pointer_tables` (CLI `rea discover-pointer-tables <path>`): scan ROM
+  regions to automatically discover candidate 16/24/32-bit string pointer tables
+  with entry counts, unique target counts, string byte-width triage statistics
+  (`min_string_bytes`, `max_string_bytes`, `avg_string_bytes`), and decoded
+  samples. Overlay-relative offsets: `segment_start`/`segment_length` (CLI
+  `--segment <start>:<length>`) or `segment_align` + `segment_length` (every
+  aligned start, reported per table); `target_after_terminator` keeps sentence
+  starts only; `coverage` reports whether a table covers its string region and
+  `min_coverage` filters on it; `truncated`/`next_start_offset` page large
+  scans. See
+  [console localization](https://github.com/morluto/rea/blob/main/docs/console-localization.md#overlay-relative-pointer-tables).
+- `scan_pointer_table` (CLI `rea scan-pointer-table <path> [address]`): decode a
+  pointer table by virtual `address` or ROM file `table_offset` (including
+  automatic bank-local resolution of 16-bit pointers for `snes`, `gb`, and
+  `nes`), compute each slot's `allocated_budget_bytes` from the next examined
+  target, cut to the string and its trailing terminator padding (`null` when
+  the examined bytes cannot settle it), and optionally emit `locbatch.py`-ready `manuscript_records` with
+  `include_manuscript: true` (CLI `--include-manuscript`). Page tables larger
+  than `count` with `start_index` (entry and manuscript indexes stay global),
+  and use `manuscript_only: true` to suppress `entries` when only the
+  manuscript is needed; shared targets collapse into one record with
+  `also_referenced_by`. `segment_start`/`segment_length` read values as
+  offsets from an overlay segment, and local results report `coverage`.
+  For manuscript extraction, include `include_orphan_strings: true`: discovered
+  follow-up strings cut preceding budgets and join the manuscript / CLI JSONL
+  export as `origin: "orphan"` records with stable offset IDs, null pointer
+  fields and `after_entry_index` links. Gaps beyond 4096 bytes, undecodable
+  continuations and text after the last pointer remain unexamined by this scan.
+  `control_codes` declares in-string codes (`hex` as stored, `name`,
+  `argument_bytes`, `role` `plain`/`line-break`/`page-break`/`end`), so
+  argument bytes are skipped rather than decoded as glyphs — an argument equal
+  to the terminator no longer cuts the string short — and each manuscript
+  record adds `lines`, `character_length` (code points, no codes counted),
+  `longest_line_characters` and each occurrence's offset, length and
+  `arguments_hex`. CLI `--control-codes <file.json>` or
+  `--control-codes-json '[...]'`. The same declarations apply to string searches.
+  Word encodings require even code and argument lengths; native `terminator_word`
+  and `newline_word` share that tokenization. `character_length` is not a pixel width.
+- `find_code_caves` (CLI `rea find-code-caves <path>`): find contiguous padding
+  regions (`0x00` / `0xFF` or `fill_byte`) sorted largest-first for VWF font
+  hooks, expanded 2-byte glyph tables, and relocated dialogue blocks.
+- `find_code_references` (CLI `rea find-code-references --file PATH[:0xLOAD] --target 0xADDR[+LEN]`):
+  static MIPS-LE references (`jal`/`j`, `lui`+`addiu`/`ori`/load/store pairs,
+  `$gp`-relative accesses via `--gp` or an inferred `lui/addiu $gp`, aligned
+  pointer words) to addresses or ranges across a main EXE and overlays
+  with per-file load addresses; no opened target. Reports `0 references found`
+  explicitly; indirect addresses and `jr` tables are not seen.
 
 ## Godot PCK
 

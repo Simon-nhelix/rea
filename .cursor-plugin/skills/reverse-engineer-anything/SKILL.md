@@ -400,6 +400,16 @@ explicit path or endpoint and do not need it.
 - PE resource type/name/language trees and static icon group references:
   `inspect_pe_resources` with an explicit path. This portable operation requires
   no active target or engine; opaque payloads retain file ranges and SHA-256.
+- Console ROM or console executable (`psx-exe`, `ps2-elf`, `psp`, `ps3`, `xbox`,
+  `gc-dol`, `gba`, `nds`, `saturn`, `md`, `snes`, `pce`, `nes`, `gb`, `wsc`, `n64`, `ngp`):
+  use `search_rom_strings`, `discover_pointer_tables`, `scan_pointer_table`, and
+  `find_code_caves` for string/table/cave workflows (these run directly on local
+  ROM bytes by default; pass `resolve_xrefs: true` only when cross-references
+  are needed), or `open_binary` for
+  Ghidra decompilation and cross-references. CD images (`.cue`) and files of
+  unknown format run through the CLI in plain-byte mode
+  (`--target-format data`). See
+  [references/native-and-artifacts.md](references/native-and-artifacts.md).
 - PE export directories and ELF dynamic-symbol exports: `inspect_native_exports`
   with an explicit path; portable, no active target or engine.
 - Native executable, library, or analysis database: `open_binary`, then
