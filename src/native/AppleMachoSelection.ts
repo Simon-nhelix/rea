@@ -1,3 +1,8 @@
+import { LC } from "../domain/apple/machoLoadCommandCodes.js";
+import type {
+  FileMapping,
+  ZeroFillMapping,
+} from "../domain/virtualFileMapping.js";
 import {
   machoDependencyCommand,
   readMachoDylibCommandFacts,
@@ -15,17 +20,11 @@ import { createHash } from "node:crypto";
 import {
   BinaryFormatFailure,
   createFileMappingIndex,
-  type ZeroFillMapping,
-  type FileMapping,
 } from "./metadata/BinaryContainer.js";
 
 import type { FixupCommands } from "./AppleMachoFixups.js";
 import { decodeMachoFixedName, decodeMachoName } from "./AppleMachoNames.js";
-import {
-  MACHO_ARCHITECTURE_POLICIES,
-  machoSubtypeRank,
-} from "./MachoArchitectureSelection.js";
-import { machoCpuSubtypeBase } from "../domain/apple/machoCpuIdentity.js";
+import { MACHO_ARCHITECTURE_POLICIES } from "./MachoArchitectureSelection.js";
 import {
   readFatSliceDeclarations,
   readFatHeaderPrefix,
@@ -80,10 +79,21 @@ export interface MachoLayout {
 
 const hex = (value: bigint) => `0x${value.toString(16)}`;
 
-/** Select the thin Mach-O slice for `architecture` inside a FAT or thin container. */
+/** File range admission already chose. Metadata must not rank slices again. */
+export interface AdmittedMachoSlice {
+  readonly offset: number;
+  readonly size: number;
+}
+
+/**
+ * Locate the thin Mach-O image to read. A thin image is read whole; a
+ * universal image only at the slice target admission selected, whose
+ * declaration and CPU family this reader validates.
+ */
 export const selectMachoSlice = (
   bytes: Buffer,
   architecture: string,
+  admitted?: AdmittedMachoSlice,
 ): MachoSlice => {
   const header = readFatHeaderPrefix(bytes);
   if (header.state === "unknown")
@@ -109,36 +119,30 @@ export const selectMachoSlice = (
     littleEndian,
   });
   if (declarations.status !== "parsed") throw malformed(declarations.reason);
-  let best: FatSliceDeclaration | undefined;
-  let bestRank = Number.POSITIVE_INFINITY;
-  let ambiguous = false;
-  for (const declaration of declarations.slices) {
-    const issue = validateFatSlice(declaration, bytes.length, headerEnd);
-    if (issue !== null) throw malformed(issue);
-    if (declaration.cpuType !== policy.cpuType) continue;
-    const rank = machoSubtypeRank(policy, declaration.cpuSubtype);
-    if (best !== undefined && rank >= bestRank) {
-      // Equal ranks keep FAT table order unless the slices share a subtype.
-      if (
-        rank === bestRank &&
-        machoCpuSubtypeBase(declaration.cpuSubtype) ===
-          machoCpuSubtypeBase(best.cpuSubtype)
-      )
-        ambiguous = true;
-      continue;
-    }
-    best = declaration;
-    bestRank = rank;
-    ambiguous = false;
-  }
-  if (best === undefined) throw invalid("Requested FAT architecture is absent");
-  if (ambiguous) throw invalid("Ambiguous FAT architecture slice");
-  const selected: MachoSlice = {
-    slice: best.offset,
-    sliceEnd: best.offset + best.size,
-    fatDeclaration: { ...best, tableEnd: headerEnd },
+  // Target admission owns slice choice; ranking here again could read a
+  // different slice than the one the session's Evidence names.
+  if (admitted === undefined)
+    throw invalid("Universal Mach-O metadata needs the admitted slice");
+  const matches = declarations.slices.filter(
+    (declaration) =>
+      declaration.offset === admitted.offset &&
+      declaration.size === admitted.size,
+  );
+  const [match] = matches;
+  if (match === undefined) throw invalid("Admitted FAT slice is not declared");
+  if (matches.length > 1)
+    throw malformed("Admitted FAT slice is declared more than once");
+  if (match.cpuType !== policy.cpuType)
+    throw invalid(
+      "Admitted FAT slice does not match the requested architecture",
+    );
+  const issue = validateFatSlice(match, bytes.length, headerEnd);
+  if (issue !== null) throw malformed(issue);
+  return {
+    slice: match.offset,
+    sliceEnd: match.offset + match.size,
+    fatDeclaration: { ...match, tableEnd: headerEnd },
   };
-  return selected;
 };
 
 /** A recognized Mach-O class outside this metadata reader's supported formats. */
@@ -153,9 +157,10 @@ export class UnsupportedMachoMetadataFormatError extends Error {
 export const parseMachoLayout = (
   bytes: Buffer,
   architecture: string,
+  admitted?: AdmittedMachoSlice,
 ): MachoLayout => {
   if (bytes.length < 4) throw new RangeError("Truncated Mach-O header");
-  const selection = selectMachoSlice(bytes, architecture);
+  const selection = selectMachoSlice(bytes, architecture, admitted);
   const { slice, sliceEnd } = selection;
   if (slice + 4 > sliceEnd) throw new RangeError("Truncated Mach-O header");
   const selectedBytes = bytes.subarray(slice, sliceEnd);
@@ -227,6 +232,10 @@ export const parseMachoLayout = (
       kind: frame.value.command,
       size: frame.value.size,
     };
+    if (command.kind === 1)
+      throw new RangeError(
+        "Mach-O segment command does not match the header width",
+      );
     if (command.kind === 0x19) collectSegment(bytes, command, state);
     else collectFixupCommand(bytes, command, state);
   }
@@ -364,10 +373,6 @@ const collectSegment = (
   }
 };
 
-const LC_DYLD_INFO = 0x22;
-const LC_DYLD_INFO_ONLY = 0x80000022;
-const LC_DYLD_CHAINED_FIXUPS = 0x80000034;
-
 /** Record fixup data ranges and dylib install names from one load command. */
 const collectFixupCommand = (
   bytes: Buffer,
@@ -381,10 +386,10 @@ const collectFixupCommand = (
       throw new RangeError("Fixup data exceeds the Mach-O slice");
     return { offset, size: length };
   };
-  if (kind === LC_DYLD_CHAINED_FIXUPS) {
+  if (kind === LC.DYLD_CHAINED_FIXUPS) {
     if (size < 16) throw new RangeError("Truncated chained-fixups command");
     state.chained = range(cursor + 8);
-  } else if (kind === LC_DYLD_INFO || kind === LC_DYLD_INFO_ONLY) {
+  } else if (kind === LC.DYLD_INFO || kind === LC.DYLD_INFO_ONLY) {
     if (size < 48) throw new RangeError("Truncated dyld-info command");
     const rebase = range(cursor + 8);
     if (rebase.size > 0) state.rebases.push(rebase);

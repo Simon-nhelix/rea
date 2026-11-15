@@ -1,4 +1,5 @@
 import type { BuildComputerDefaults } from "../../src/desktop/BuildComputerEnvironment.js";
+import { closeVerifierResources } from "../../scripts/lib/verifier-cleanup.mjs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -34,7 +35,7 @@ const hostEnvironment = Object.fromEntries(
 );
 
 /** A check grades its first read, for tests whose app changes nothing while it is checked. */
-export const FIRST_READ: SettleTiming = {
+const FIRST_READ: SettleTiming = {
   intervalMs: 0,
   windowMs: 0,
   boundMs: 0,
@@ -63,9 +64,14 @@ export const connectBuildServer = async (
   );
   const client = new Client({ name: "build-computer-mcp", version: "1" });
   onTestFinished(async () => {
-    await client.close();
-    await server.close();
-    await session.close();
+    await closeVerifierResources([
+      () => client.close(),
+      () => server.close(),
+      async () => {
+        const closed = await session.close();
+        if (!closed.ok) throw closed.error;
+      },
+    ]);
   });
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();

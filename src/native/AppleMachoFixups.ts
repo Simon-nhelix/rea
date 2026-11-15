@@ -116,6 +116,8 @@ interface BindRun {
   readonly start: bigint;
   count: bigint;
   readonly stride: bigint;
+  readonly type: number;
+  readonly width: 4 | 8;
   readonly binding:
     | {
         readonly kind: "bind";
@@ -208,22 +210,29 @@ const sameImport = (left: Import, right: Import): boolean =>
   left.weak === right.weak &&
   left.addend === right.addend;
 
-const readImport = (
-  data: {
-    readonly bytes: Buffer;
-    readonly base: number;
-    readonly end: number;
-    readonly dylibs: FixupCommands["dylibs"];
-  },
-  header: {
-    readonly offset: number;
-    readonly count: number;
-    readonly format: number;
-    readonly symbols: number;
-  },
+/** Validated location of a chained-fixup import table and its symbol pool. */
+interface ChainedImportTable {
+  readonly offset: number;
+  readonly count: number;
+  readonly format: number;
+  readonly symbols: number;
+}
+
+/** One import-table record before its library ordinal is resolved. */
+interface ChainedImportEntry {
+  readonly nameOffset: number;
+  readonly ordinal: number;
+  readonly weak: boolean;
+  readonly addend: bigint;
+}
+
+const chainedImportEntry = (
+  bytes: Buffer,
+  base: number,
+  end: number,
+  header: ChainedImportTable,
   index: number,
-): Import => {
-  const { bytes, base, end, dylibs } = data;
+): ChainedImportEntry => {
   const size = header.format === 3 ? 16 : header.format === 2 ? 8 : 4;
   if (header.format < 1 || header.format > 3)
     throw new RangeError(`Unsupported chained import format ${header.format}`);
@@ -238,32 +247,43 @@ const readImport = (
   if (header.format === 3) {
     const word = bytes.readBigUInt64LE(at);
     const encodedOrdinal = Number(bits(word, 0, 16));
-    const ordinal =
-      encodedOrdinal > 0xfff0 ? encodedOrdinal - 0x10000 : encodedOrdinal;
     return {
-      ...cString(
-        bytes,
-        base + header.symbols + Number(bits(word, 32, 32)),
-        end,
-      ),
-      binding_source: "chained",
-      library_ordinal: ordinal,
-      ...libraryFacts(ordinal, dylibs),
+      nameOffset: Number(bits(word, 32, 32)),
+      ordinal:
+        encodedOrdinal > 0xfff0 ? encodedOrdinal - 0x10000 : encodedOrdinal,
       weak: bits(word, 16, 1) === 1n,
       addend: bytes.readBigInt64LE(at + 8),
     };
   }
   const word = bytes.readUInt32LE(at);
   const encodedOrdinal = word & 0xff;
-  const ordinal =
-    encodedOrdinal > 0xf0 ? encodedOrdinal - 0x100 : encodedOrdinal;
   return {
-    ...cString(bytes, base + header.symbols + (word >>> 9), end),
-    binding_source: "chained",
-    library_ordinal: ordinal,
-    ...libraryFacts(ordinal, dylibs),
+    nameOffset: word >>> 9,
+    ordinal: encodedOrdinal > 0xf0 ? encodedOrdinal - 0x100 : encodedOrdinal,
     weak: ((word >>> 8) & 1) === 1,
     addend: header.format === 2 ? BigInt(bytes.readInt32LE(at + 4)) : 0n,
+  };
+};
+
+const readImport = (
+  data: {
+    readonly bytes: Buffer;
+    readonly base: number;
+    readonly end: number;
+    readonly dylibs: FixupCommands["dylibs"];
+  },
+  header: ChainedImportTable,
+  index: number,
+): Import => {
+  const { bytes, base, end, dylibs } = data;
+  const entry = chainedImportEntry(bytes, base, end, header, index);
+  return {
+    ...cString(bytes, base + header.symbols + entry.nameOffset, end),
+    binding_source: "chained",
+    library_ordinal: entry.ordinal,
+    ...libraryFacts(entry.ordinal, dylibs),
+    weak: entry.weak,
+    addend: entry.addend,
   };
 };
 
@@ -377,6 +397,90 @@ const readChainedPage = (
   return { locations, lastOffset, failure };
 };
 
+/** Validate one `LC_DYLD_CHAINED_FIXUPS` header and its import table. */
+const chainedFixupsHeader = (
+  bytes: Buffer,
+  base: number,
+  size: number,
+): { readonly startsOffset: number; readonly imports: ChainedImportTable } => {
+  const end = base + size;
+  if (
+    !Number.isSafeInteger(base) ||
+    base < 0 ||
+    !Number.isSafeInteger(size) ||
+    size < 28 ||
+    end > bytes.length
+  )
+    throw new RangeError("Chained fixup header exceeds the target");
+  if (bytes.readUInt32LE(base) !== 0)
+    throw new RangeError("Unsupported chained fixup header version");
+  const imports = {
+    offset: bytes.readUInt32LE(base + 8),
+    symbols: bytes.readUInt32LE(base + 12),
+    count: bytes.readUInt32LE(base + 16),
+    format: bytes.readUInt32LE(base + 20),
+  };
+  const importSize = imports.format === 3 ? 16 : imports.format === 2 ? 8 : 4;
+  const importTableEnd = base + imports.offset + imports.count * importSize;
+  if (imports.format < 1 || imports.format > 3)
+    throw new RangeError(`Unsupported chained import format ${imports.format}`);
+  if (
+    imports.offset < 28 ||
+    imports.symbols < imports.offset ||
+    importTableEnd > base + imports.symbols ||
+    base + imports.symbols > end
+  )
+    throw new RangeError("Chained import table exceeds the fixup data");
+  if (bytes.readUInt32LE(base + 24) !== 0)
+    throw new RangeError(
+      "Compressed chained-fixup symbol names are not supported",
+    );
+  return { startsOffset: bytes.readUInt32LE(base + 4), imports };
+};
+
+/**
+ * Symbol names of one `LC_DYLD_CHAINED_FIXUPS` payload's import table, indexed
+ * by import ordinal. A name without a lossless text projection is null.
+ */
+export const chainedImportNames = (
+  fixups: Buffer,
+): readonly (string | null)[] => {
+  const { imports } = chainedFixupsHeader(fixups, 0, fixups.length);
+  const names: (string | null)[] = [];
+  for (let index = 0; index < imports.count; index++) {
+    const entry = chainedImportEntry(fixups, 0, fixups.length, imports, index);
+    const { symbol } = cString(
+      fixups,
+      imports.symbols + entry.nameOffset,
+      fixups.length,
+    );
+    names.push(symbol);
+  }
+  return names;
+};
+
+/** A known eight-byte chain word starting elsewhere overlaps this pointer read. */
+const hasPartialChainedPointer = (
+  chain: ChainedSegment,
+  within: number,
+  readPage: (page: number) => ChainedPage | null,
+): boolean => {
+  let page = -1;
+  let facts: ChainedPage | null = null;
+  for (let at = Math.max(0, within - 7); at <= within + 7; at++) {
+    if (at === within || BigInt(at) >= chain.segment.size) continue;
+    const candidatePage = Math.floor(at / chain.pageSize);
+    if (candidatePage !== page) {
+      page = candidatePage;
+      facts = readPage(page);
+    }
+    const offset = at % chain.pageSize;
+    if (((facts?.locations[offset >>> 3] ?? 0) & (1 << (offset & 7))) !== 0)
+      return true;
+  }
+  return false;
+};
+
 const chainedFixups = (
   image: FixupImage,
   range: { readonly offset: number; readonly size: number },
@@ -386,44 +490,13 @@ const chainedFixups = (
   const { bytes, segments, dylibs, baseAddress } = image;
   const base = range.offset;
   const end = range.offset + range.size;
-  if (
-    !Number.isSafeInteger(base) ||
-    base < 0 ||
-    !Number.isSafeInteger(range.size) ||
-    range.size < 28 ||
-    end > bytes.length
-  )
-    throw new RangeError("Chained fixup header exceeds the target");
-  if (bytes.readUInt32LE(base) !== 0)
-    throw new RangeError("Unsupported chained fixup header version");
-  const startsOffset = bytes.readUInt32LE(base + 4);
-  const importHeader = {
-    offset: bytes.readUInt32LE(base + 8),
-    symbols: bytes.readUInt32LE(base + 12),
-    count: bytes.readUInt32LE(base + 16),
-    format: bytes.readUInt32LE(base + 20),
-  };
-  const importSize =
-    importHeader.format === 3 ? 16 : importHeader.format === 2 ? 8 : 4;
-  const importTableEnd =
-    base + importHeader.offset + importHeader.count * importSize;
-  if (importHeader.format < 1 || importHeader.format > 3)
-    throw new RangeError(
-      `Unsupported chained import format ${importHeader.format}`,
-    );
-  if (
-    importHeader.offset < 28 ||
-    importHeader.symbols < importHeader.offset ||
-    importTableEnd > base + importHeader.symbols ||
-    base + importHeader.symbols > end
-  )
-    throw new RangeError("Chained import table exceeds the fixup data");
+  const { startsOffset, imports: importHeader } = chainedFixupsHeader(
+    bytes,
+    base,
+    range.size,
+  );
   const imports = (index: number) =>
     readImport({ bytes, base, end, dylibs }, importHeader, index);
-  if (bytes.readUInt32LE(base + 24) !== 0)
-    throw new RangeError(
-      "Compressed chained-fixup symbol names are not supported",
-    );
   const starts = base + startsOffset;
   const startsEnd = base + importHeader.offset;
   const requireStartsRange = (at: number, size: number): void => {
@@ -654,6 +727,45 @@ const chainedFixups = (
           raw,
           reason: `Legacy bind opcodes could overlap this rebase location: ${binds.failures.join("; ")}`,
         };
+      // Reuse one transient view within this lookup even when retained page
+      // storage is full; overlap inspection and value decoding share its facts.
+      let queried:
+        | { chain: ChainedSegment; page: number; facts: ChainedPage }
+        | undefined;
+      const queryPageFacts = (
+        chain: ChainedSegment,
+        page: number,
+        start: number,
+      ): ChainedPage => {
+        if (queried?.chain === chain && queried.page === page)
+          return queried.facts;
+        const facts = pageFacts(chain, page, start);
+        queried = { chain, page, facts };
+        return facts;
+      };
+      if (
+        ranges.some(
+          (chain) =>
+            POINTER_FORMATS[chain.format] !== undefined &&
+            address + 8n > chain.segment.address &&
+            address < chain.segment.address + chain.segment.size &&
+            hasPartialChainedPointer(
+              chain,
+              Number(address - chain.segment.address),
+              (page) => {
+                if (page >= chain.pageCount) return null;
+                const start = bytes.readUInt16LE(chain.pageStarts + page * 2);
+                return start === 0xffff
+                  ? null
+                  : queryPageFacts(chain, page, start);
+              },
+            ),
+        )
+      )
+        return {
+          kind: "unsupported",
+          reason: "A chained fixup partially overlaps the pointer slot",
+        };
       const chainIndex = ranges.findIndex(
         ({ segment }) =>
           address >= segment.address &&
@@ -675,7 +787,7 @@ const chainedFixups = (
           reason: `Unsupported chained pointer format ${chain.format}`,
         };
       try {
-        const facts = pageFacts(chain, page, start);
+        const facts = queryPageFacts(chain, page, start);
         const at = within % chain.pageSize;
         const locations = facts.locations;
         if (((locations[at >>> 3] ?? 0) & (1 << (at & 7))) !== 0) {
@@ -1022,6 +1134,7 @@ const sleb = (bytes: Buffer, cursor: { at: number }, end: number): bigint => {
 
 /** Registers of the `LC_DYLD_INFO` bind state machine. */
 interface BindState {
+  type: number;
   ordinal: number;
   ordinalFailure: string | null;
   segmentIndex: number;
@@ -1072,6 +1185,7 @@ const setBindRegister = (
       return true;
     }
     case 0x50:
+      state.type = immediate;
       return true;
     case 0x60:
       state.addend = sleb(bytes, cursor, end);
@@ -1106,6 +1220,7 @@ function* readBindStreamSteps(
     throw new RangeError("Bind opcodes exceed the target");
   const cursor = { at: range.offset };
   const state: BindState = {
+    type: range.stream === "lazy" ? 1 : 0,
     ordinal: 0,
     ordinalFailure: null,
     segmentIndex: -1,
@@ -1116,11 +1231,14 @@ function* readBindStreamSteps(
   };
   const preflightRun = (count: bigint, skip: bigint): void => {
     if (count === 0n) return;
+    if (state.type < 1 || state.type > 3)
+      throw new RangeError(`Unsupported legacy bind type ${state.type}`);
     const segment = image.segments[state.segmentIndex];
     if (segment === undefined)
       throw new RangeError("Bind location has no selected segment");
     const stride = 8n + skip;
-    const end = state.address + (count - 1n) * stride + 8n;
+    const width = state.type === 1 ? 8n : 4n;
+    const end = state.address + (count - 1n) * stride + width;
     if (state.address < segment.address || end > segment.address + segment.size)
       throw new RangeError("Bind expansion leaves its file-backed segment");
   };
@@ -1128,22 +1246,29 @@ function* readBindStreamSteps(
     if (count === 0n) return;
     preflightRun(count, skip);
     const stride = 8n + skip;
+    const width = state.type === 1 ? 8 : 4;
     let binding: BindRun["binding"];
     try {
       if (state.ordinalFailure !== null)
         throw new RangeError(state.ordinalFailure);
       const resolvedLibrary = libraryFacts(state.ordinal, image.dylibs);
-      const decoded = resolvedBind(
-        {
-          ...state.symbol,
-          binding_source: range.stream,
-          library_ordinal: state.ordinal,
-          ...(range.stream === "weak" ? { library: null } : resolvedLibrary),
-          weak: state.weak,
-          addend: state.addend,
-        },
-        0n,
-      );
+      const imported: Import = {
+        ...state.symbol,
+        binding_source: range.stream,
+        library_ordinal: state.ordinal,
+        ...(range.stream === "weak" ? { library: null } : resolvedLibrary),
+        weak: state.weak,
+        addend: state.addend,
+      };
+      const decoded =
+        state.type === 1
+          ? resolvedBind(imported, 0n)
+          : {
+              kind: "unsupported" as const,
+              reason:
+                "Legacy non-pointer bind is not a 64-bit metadata pointer",
+              binding: imported,
+            };
       binding =
         decoded.kind === "bind" ? { kind: "bind", value: decoded } : decoded;
     } catch (cause: unknown) {
@@ -1167,13 +1292,21 @@ function* readBindStreamSteps(
           : false;
     if (
       previous !== undefined &&
+      previous.type === state.type &&
       previous.stride === stride &&
       previous.start + previous.count * stride === state.address &&
       sameBinding(previous.binding, binding)
     ) {
       previous.count += count;
     } else {
-      binds.push({ start: state.address, count, stride, binding });
+      binds.push({
+        start: state.address,
+        count,
+        stride,
+        type: state.type,
+        width,
+        binding,
+      });
     }
     // The dyld bind stream advances addresses modulo 64 bits; ld uses -8 to
     // bind the current pointer slot again with DO_BIND_ADD_ADDR_ULEB.
@@ -1237,6 +1370,18 @@ const indexBindRuns = (
   };
 };
 
+/** First producer-owned bind start in an inclusive address interval. */
+const firstBindIn = (
+  run: BindRun,
+  low: bigint,
+  high: bigint,
+): bigint | undefined => {
+  const index =
+    low <= run.start ? 0n : (low - run.start + run.stride - 1n) / run.stride;
+  const address = run.start + index * run.stride;
+  return index < run.count && address <= high ? address : undefined;
+};
+
 /** Visit runs with a bind start in the inclusive interval, without expanding runs. */
 function* bindRunsIn(
   index: BindRunIndex,
@@ -1263,9 +1408,7 @@ function* bindRunsIn(
     index.remaining--;
     candidates++;
     const run = index.runs[at]!;
-    const first =
-      low <= run.start ? 0n : (low - run.start + run.stride - 1n) / run.stride;
-    if (first < run.count && run.start + first * run.stride <= high) yield run;
+    if (firstBindIn(run, low, high) !== undefined) yield run;
   }
 }
 
@@ -1318,9 +1461,11 @@ function* parseLegacyBindsSteps(
     issues.push(
       issue(
         "pointer_fixups",
-        run.binding.binding.symbol === null
-          ? "bind_symbol_text_unavailable"
-          : "bind_library_text_unavailable",
+        run.type !== 1
+          ? "non_pointer_bind"
+          : run.binding.binding.symbol === null
+            ? "bind_symbol_text_unavailable"
+            : "bind_library_text_unavailable",
         run.binding.reason,
         `0x${run.start.toString(16)}`,
       ),
@@ -1350,7 +1495,11 @@ const hasUnresolvedLegacyBytes = (
     return true;
   const first = address - 7n;
   const end = address + BigInt(size);
-  for (const _run of bindRunsIn(binds.index, first, end - 1n)) return true;
+  for (const run of bindRunsIn(binds.index, first, end - 1n))
+    if (
+      firstBindIn(run, address - BigInt(run.width) + 1n, end - 1n) !== undefined
+    )
+      return true;
   if (binds.index.exhausted) return true;
   if (rebases.membership !== null)
     for (let slot = first; slot < end; slot++) {
@@ -1376,10 +1525,13 @@ const hasPartialLegacyPointerWrite = (
   const low = address - 7n;
   const high = address + 7n;
   for (const run of bindRunsIn(binds.index, low, high)) {
-    const first =
-      low <= run.start ? 0n : (low - run.start + run.stride - 1n) / run.stride;
-    const at = run.start + first * run.stride;
-    if (at !== address || (first + 1n < run.count && at + run.stride <= high))
+    const at = firstBindIn(run, address - BigInt(run.width) + 1n, high);
+    if (at === undefined) continue;
+    if (
+      run.width !== 8 ||
+      at !== address ||
+      firstBindIn(run, at + 1n, high) !== undefined
+    )
       return true;
   }
   if (binds.index.exhausted) return true;

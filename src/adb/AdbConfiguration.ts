@@ -1,7 +1,8 @@
 import {
-  AnalysisCancelledError,
   AnalysisResourceConstraintError,
   AnalysisTimeoutError,
+  cancelledBy,
+  carriedReason,
 } from "../domain/analysisErrorCore.js";
 import { isAbsolute, win32 } from "node:path";
 import { findWindowsExecutable } from "../process/WindowsExecutable.js";
@@ -96,9 +97,7 @@ const resolveWindowsAdb = async (
     const failure = found.error;
     if (failure.kind === "interrupted") {
       if (deadline.interruption === "cancelled")
-        throw new AnalysisCancelledError("inspect_adb_client", {
-          cause: signal?.reason,
-        });
+        throw cancelledBy("inspect_adb_client", carriedReason(signal?.reason));
       throw new AnalysisTimeoutError("inspect_adb_client", VERSION_TIMEOUT_MS, {
         diagnostics: { phase: "windows_path_lookup" },
       });
@@ -163,10 +162,15 @@ export const parseAdbVersionOutput = (stdout: string): AdbClientIdentity => {
   const build = /^Version\s+(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)\s*$/mu.exec(
     stdout,
   );
-  const installed = /^Installed as\s+(.+)$/mu.exec(stdout);
+  // The literal delimiter and line ending belong to the protocol; path
+  // whitespace belongs to the reported executable identity.
+  const installed = /^Installed as ([^\n]*)$/mu
+    .exec(stdout)?.[1]
+    ?.replace(/\r$/u, "");
   return {
     version: build === null ? null : build[1]!.trim(),
-    installedPath: installed === null ? null : installed[1]!.trim(),
+    installedPath:
+      installed === undefined || installed === "" ? null : installed,
   };
 };
 
@@ -211,12 +215,13 @@ export const inspectAdbClient = async (
     if (cause instanceof AdbConfigurationFailure) throw cause;
     const failure = execFileOutputFailure(cause);
     if (cause instanceof ExecFileOutputCancelledError)
-      throw new AnalysisCancelledError("inspect_adb_client", {
-        cause: cause.cause,
-        ...(failure === undefined
+      throw cancelledBy(
+        "inspect_adb_client",
+        carriedReason(cause.cause),
+        failure === undefined
           ? {}
-          : { capturedOutput: execFileFailureCapturedOutput(failure) }),
-      });
+          : { capturedOutput: execFileFailureCapturedOutput(failure) },
+      );
     const diagnostics = {
       selected_binary: selection.binary,
       path_source: selection.pathSource,

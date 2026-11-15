@@ -1,6 +1,7 @@
+import { escapeJsonPointerToken } from "../../domain/jsonPointer.js";
+import { captureBudgets } from "./CaptureBudgets.js";
 import { visit } from "jsonc-parser";
 import { LosslessNumber } from "lossless-json";
-import { WEB_NETWORK_CAPTURE_LIMITS } from "../../domain/webNetworkCapture.js";
 import { CaptureFormatError } from "./CaptureFormatError.js";
 import { TextDecoder } from "node:util";
 
@@ -22,6 +23,9 @@ const captureNodeAdmission = (maximumNodes: number | undefined) => {
       throw new CaptureFormatError(
         "input-limit",
         "JSON exceeds its parser node representation allowance.",
+        "",
+        undefined,
+        { kind: "parser-nodes", limit: maximumNodes, unit: "parser nodes" },
       );
   };
 };
@@ -58,18 +62,24 @@ export const parseCaptureJson = (
       return `${parent.pointer}/${parent.items.length}`;
     return parent.pendingKey === undefined
       ? parent.pointer
-      : `${parent.pointer}/${parent.pendingKey.replaceAll("~", "~0").replaceAll("/", "~1")}`;
+      : `${parent.pointer}/${escapeJsonPointerToken(parent.pendingKey)}`;
   };
   // The document root is container level 1. Admit a container only while
   // its own level stays within the budget; values inside an admitted
   // container add no level, so empty and scalar-bearing containers agree.
   const admitContainer = (): void => {
     admitNode();
-    if (frames.length >= WEB_NETWORK_CAPTURE_LIMITS.depth)
+    if (frames.length >= captureBudgets().depth)
       throw new CaptureFormatError(
         "input-limit",
-        `${format} exceeds the 64-level complete-evidence nesting budget. This release has no runtime override.`,
+        `${format} exceeds max_nesting_depth (${String(captureBudgets().depth)} levels).`,
         valuePointer(),
+        undefined,
+        {
+          kind: "nesting-depth",
+          limit: captureBudgets().depth,
+          unit: "nesting levels",
+        },
       );
   };
   const append = (value: unknown): void => {
@@ -118,12 +128,12 @@ export const parseCaptureJson = (
         admitNode();
         if (typeof value === "number")
           append(new LosslessNumber(text.slice(offset, offset + length)));
-        else if (
-          value === null ||
-          typeof value === "boolean" ||
-          typeof value === "string"
-        )
-          append(value);
+        // jsonc-parser 3.3.1 builds an escaped string fragment by fragment,
+        // which V8 keeps as a rope several times larger than its text.
+        // JSON.parse of the same accepted token returns one flat string.
+        else if (typeof value === "string")
+          append(JSON.parse(text.slice(offset, offset + length)));
+        else if (value === null || typeof value === "boolean") append(value);
         else
           throw new TypeError("JSON visitor emitted an unsupported literal.");
       },

@@ -415,6 +415,7 @@ describe("R5900, indexed base, and call argument resolution", () => {
   });
 });
 
+// oxlint-disable-next-line max-lines-per-function -- one table of per-architecture provenance cases.
 describe("call argument provenance", () => {
   it.each([{ slot: [] }, { slot: [lw(R.a0, 0, R.zero)] }])(
     "does not retain pre-delay MIPS arguments when the slot is absent or overwrites them",
