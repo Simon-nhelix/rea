@@ -1,3 +1,5 @@
+import { OwnerCancellation } from "../../domain/analysisErrorCore.js";
+import { HOST_PLATFORM } from "../../platform/HostPlatform.js";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, statSync, type BigIntStats } from "node:fs";
 import { open, mkdtemp, rm, stat } from "node:fs/promises";
@@ -9,7 +11,7 @@ import type { IPty } from "@lydell/node-pty";
 import {
   AnalysisCleanupLease,
   AnalysisCleanupLeaseGroup,
-} from "../../artifacts/AnalysisCleanupLease.js";
+} from "../../resources/index.js";
 
 import type { ProcessCapture } from "../../domain/process/processCaptureParsing.js";
 import type { ProcessScenario } from "../../domain/process/processScenario.js";
@@ -62,7 +64,7 @@ import { PROCESS_PROVIDER } from "../../domain/process/processEvidenceProvider.j
 import { TerminalRenderer } from "./TerminalRenderer.js";
 import type { ProcessSensitiveOutput } from "./ProcessSensitiveOutput.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { analysisErrorWithCleanupFailure } from "../../domain/analysisErrorCleanup.js";
+import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
 import { jsonValueSchema } from "../../domain/jsonValue.js";
 import {
   hasCaptureTruncation,
@@ -88,8 +90,10 @@ import type {
   ProcessCaptureEventJournalEntry,
   RecordProcessCaptureEvent,
   TerminalFrame,
+  ProcessCaptureRootProcess,
 } from "../../domain/process/processCapture.js";
 import { partialProcessCaptureObservationSchema } from "../../domain/process/processCapture.js";
+import { errorMessage } from "../../kernel/errorMessage.js";
 interface TerminalExitOptions {
   readonly terminal: Pick<IPty, "onExit" | "kill">;
   readonly scenario: ProcessScenario;
@@ -129,7 +133,12 @@ export type TerminalExitResult =
   | {
       readonly unobserved: true;
       readonly reason: "timeout" | "idle_timeout" | "cancelled";
-      readonly finalization: ProcessCaptureFinalization;
+      /**
+       * Present after a finalization interval recorded attempts. A direct
+       * kill that throws before that interval has none: there was no SIGTERM
+       * and the result does not invent an exit.
+       */
+      readonly finalization?: ProcessCaptureFinalization;
     };
 
 /**
@@ -336,6 +345,10 @@ export const settleProcessCaptureJournal = async (
   }
 };
 
+/** POSIX PTY capture limitation when same-group children remain running at target exit. */
+export const POSIX_PTY_SESSION_LEADER_SIGHUP_LIMITATION =
+  "The target runs as the capture PTY session leader; still-running children in its foreground process group receive terminal SIGHUP when it exits unless they leave the group or ignore SIGHUP.";
+
 export const buildCaptureResult = (
   options: CaptureResultOptions,
 ): PendingProcessCapture => {
@@ -388,6 +401,9 @@ export const buildCaptureResult = (
           ]
         : []),
       "Process trees are sampled and may omit short-lived descendants.",
+      ...(options.manifest.platform !== "win32"
+        ? [POSIX_PTY_SESSION_LEADER_SIGHUP_LIMITATION]
+        : []),
       ...(options.samplingPartial
         ? ["Process-tree sampling ended with an incomplete observation."]
         : []),
@@ -701,13 +717,11 @@ export const createRunManifest = async (
   startedAt: Date,
   completedAt: Date,
   executable: LaunchedExecutableObservation,
+  rootProcess: ProcessCaptureRootProcess,
   host: {
     readonly platform: NodeJS.Platform;
     readonly architecture: NodeJS.Architecture;
-  } = {
-    platform: process.platform,
-    architecture: process.arch,
-  },
+  } = HOST_PLATFORM,
 ): Promise<UnverifiedProcessCapture["manifest"]> => {
   const scenarioCommitment = processScenarioCommitment(
     scenario,
@@ -732,6 +746,7 @@ export const createRunManifest = async (
       state: executable.state,
       reason: executable.reason,
     },
+    root_process: rootProcess,
     normalization_sha256: digestProcessCommitment(scenario.normalization),
   };
 };
@@ -742,7 +757,7 @@ export const observeSettlement = async ({
   ownershipEvidence,
   settleMs,
   recordEvent = () => undefined,
-  platform = process.platform,
+  platform,
   signal,
   ownershipHost,
   onLiveProgress,
@@ -752,7 +767,7 @@ export const observeSettlement = async ({
   readonly ownershipEvidence: ProcessOwnershipEvidenceOwner;
   readonly settleMs: number;
   readonly recordEvent?: RecordProcessCaptureEvent;
-  readonly platform?: NodeJS.Platform;
+  readonly platform: NodeJS.Platform;
   readonly signal?: AbortSignal | undefined;
   readonly ownershipHost?: ProcessOwnershipHost;
   readonly onLiveProgress?: (() => void) | undefined;
@@ -800,9 +815,10 @@ export const observeSettlement = async ({
       consecutiveEmpty = 0;
       sawLive = true;
     }
-    deadlineReached = monotonicProcessCaptureClock() - started >= settleMs;
+    const elapsed = monotonicProcessCaptureClock() - started;
+    deadlineReached = elapsed >= settleMs;
     if (deadlineReached) break;
-    await delay(50, undefined, { signal });
+    await delay(Math.min(50, settleMs - elapsed), undefined, { signal });
   }
   recordEvent("lifecycle", 1);
   // A lone empty observation proves neither liveness nor quiescence; only an
@@ -823,7 +839,7 @@ export const describeUnverifiedCause = (
   cause: unknown,
   fallback: string,
 ): string => {
-  const message = cause instanceof Error ? cause.message : String(cause);
+  const message = errorMessage(cause);
   return message.trim() === "" ? fallback : message;
 };
 
@@ -837,7 +853,9 @@ export const describeUnverifiedCause = (
  * with its delivery result before the delivery is awaited, and each wait is
  * bounded by the cleanup verification grace. If the SIGKILL cannot be
  * delivered the wait ends with `unobserved: true` and no invented exit, so the
- * caller can keep its observations and release the run through cleanup.
+ * caller can keep its observations and release the run through cleanup. A
+ * direct `terminal.kill("SIGKILL")` that throws before the interval does the
+ * same and omits finalization, because that path never sent SIGTERM.
  */
 export const awaitTerminalExit = async ({
   terminal,
@@ -866,6 +884,7 @@ export const awaitTerminalExit = async ({
     // cannot shorten it or produce a negative elapsed time.
     let finalizationStartedAt: number | undefined;
     let escalationSent = false;
+    let killSent = false;
     let settled = false;
     let exitObserved = false;
     const finalizationSignals: {
@@ -885,14 +904,20 @@ export const awaitTerminalExit = async ({
       signals: finalizationSignals.map((attempt) => ({ ...attempt })),
     });
     const unobservedExit = (): void => {
-      if (settled || exitObserved || finalizationStartedAt === undefined)
-        return;
+      if (settled || exitObserved) return;
       settled = true;
       for (const timer of timers) timer.cancel();
       timers.clear();
+      const initiating = reason === "exited" ? "timeout" : reason;
+      // A direct kill can fail before any finalization attempt exists. End
+      // the wait without an exit code or a SIGKILL-only finalization record.
+      if (finalizationStartedAt === undefined) {
+        resolveExit({ unobserved: true, reason: initiating });
+        return;
+      }
       resolveExit({
         unobserved: true,
-        reason: reason === "exited" ? "timeout" : reason,
+        reason: initiating,
         finalization: snapshot(null),
       });
     };
@@ -921,7 +946,7 @@ export const awaitTerminalExit = async ({
             PROCESS_FINALIZATION_DELIVERY_GRACE_MS,
             {
               delivery: "unverified" as const,
-              reason: `delivery did not settle within ${String(PROCESS_FINALIZATION_DELIVERY_GRACE_MS)} ms`,
+              reason: `delivery did not settle within REA's fixed ${String(PROCESS_FINALIZATION_DELIVERY_GRACE_MS)} ms signal-delivery grace; this release has no runtime override and a larger finalization_ms does not extend it`,
             },
             {
               ref: false,
@@ -933,7 +958,7 @@ export const awaitTerminalExit = async ({
           })),
         ])
           .finally(() => {
-            deliveryBound.abort();
+            deliveryBound.abort(OwnerCancellation.noLongerNeeded);
           })
           .then(
             ({ delivery, reason: deliveryReason }) => {
@@ -968,18 +993,30 @@ export const awaitTerminalExit = async ({
         attempt("SIGKILL");
         return;
       }
-      terminal.kill("SIGKILL");
+      if (killSent) return;
+      killSent = true;
+      try {
+        terminal.kill("SIGKILL");
+      } catch {
+        unobservedExit();
+      }
     };
     const terminateAtDeadline = (): void => {
       if (scenario.finalization_ms === 0) {
-        terminal.kill("SIGKILL");
+        if (killSent) return;
+        killSent = true;
+        try {
+          terminal.kill("SIGKILL");
+        } catch {
+          unobservedExit();
+        }
         return;
       }
       finalizationStartedAt = monotonicProcessCaptureClock();
       attempt("SIGTERM");
     };
     terminal.onExit((exit) => {
-      if (settled) return;
+      if (settled || exitObserved) return;
       exitObserved = true;
       // Measures when the exit was observed, not when the operating system
       // ended the process; the PTY layer can deliver the notification late.
@@ -1044,7 +1081,7 @@ export const awaitTerminalExit = async ({
         }).catch(() => undefined),
       ])
         .finally(() => {
-          grace.abort();
+          grace.abort(OwnerCancellation.noLongerNeeded);
         })
         .then(finish);
     });
@@ -1059,6 +1096,8 @@ export const awaitTerminalExit = async ({
           scenario.finalization_ms
         )
           forceKill();
+      } else if (killSent) {
+        return;
       } else if (
         monotonicProcessCaptureClock() - started >=
         scenario.timeout_ms
@@ -1084,7 +1123,7 @@ export interface ProcessCaptureCleanupHost {
 }
 
 const processCaptureCleanupHost: ProcessCaptureCleanupHost = {
-  platform: process.platform,
+  platform: HOST_PLATFORM.platform,
   cleanupProcessGroup: cleanupOwnedProcessGroup,
   removeTemporaryRoot: (path) => rm(path, { recursive: true, force: true }),
 };
@@ -1414,6 +1453,10 @@ export class ProcessCaptureResourceScope {
   /** Admit one capture before it starts acquiring resources. */
   async run<T>(operation: () => Promise<T>): Promise<T> {
     while (true) {
+      if (this.#closed)
+        throw new ProcessCaptureError(
+          "process capture lifecycle is closing; start a new server session before capturing again",
+        );
       while (this.#draining !== undefined) await this.#draining;
       if (this.#closed)
         throw new ProcessCaptureError(
@@ -1872,11 +1915,11 @@ export const resolveProcessResult = (
     if (executionFailure instanceof AnalysisError) {
       if (partialObservation !== undefined)
         executionFailure.retainPartialObservation(partialObservation);
-      throw analysisErrorWithCleanupFailure(
+      throw analysisErrorWithCleanupDependencies(
         executionFailure,
         cleanupError,
         "capture_process",
-      ).bindCleanupDependencies([executionFailure, cleanupError]);
+      );
     }
     throw cleanupError;
   }

@@ -180,7 +180,7 @@ cliTest(
     });
     expect(page.exitCode).toBe(0);
     expect(page.json).toMatchObject({
-      subject: { format: "file" },
+      subject: { identity: { format: "file" } },
       normalized_result: {
         mode: "range_scan",
         matches: [

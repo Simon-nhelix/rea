@@ -1,5 +1,6 @@
+import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { createAnalysisExecution } from "../../../src/application/AnalysisProvider.js";
+import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
@@ -14,6 +15,7 @@ import { NATIVE_PRIMITIVE_OBSERVATION_OPERATIONS } from "../../../src/domain/nat
 import { connectGhidraMcp } from "./ghidraMcpHarness.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
+import { applyCompleteEvidenceByDefault } from "../../support/completeEvidenceByDefault.js";
 
 const validation = createMcpSchemaValidation();
 afterAll(() => validation.clear());
@@ -26,10 +28,10 @@ it("delivers native primitive and graph summaries with exact retained parents an
     );
     const call = async (name: string, input: Record<string, unknown>) => {
       const tool = definitions.get(name);
-      if (!tool?.outputSchema) throw new Error("Missing named contract");
+      if (tool === undefined) throw new Error("Missing named contract");
       const result = await harness.mcp.callTool(
         { name, arguments: input },
-        { toolDefinition: tool },
+        { toolDefinition: withCanonicalOutputSchema(tool) },
       );
       expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
       return parseEvidence(result.structuredContent);
@@ -175,6 +177,7 @@ it("follows native overflow continuations through MCP without repeating provider
             relationshipCoverage: {
               status: "partial",
               limitations: ["Indirect edges unknown"],
+              limited_directions: ["callees"],
               discovery: {
                 callees: {
                   status: "partial",
@@ -193,10 +196,17 @@ it("follows native overflow continuations through MCP without repeating provider
     { kind: "session", session },
     { delivery: createToolResultDelivery(32 * 1024) },
   );
-  const client = new Client({
-    name: "native-observation-capacity",
-    version: "1",
-  });
+  // Each observation asks for complete Evidence, which overflows the 32 KiB
+  // transport and returns a paging continuation.
+  const client = applyCompleteEvidenceByDefault(
+    new Client(
+      {
+        name: "native-observation-capacity",
+        version: "1",
+      },
+      { jsonSchemaValidator: createMcpSchemaValidation() },
+    ),
+  );
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
   try {

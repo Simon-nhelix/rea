@@ -1,18 +1,19 @@
 import { createHash, randomUUID } from "node:crypto";
 import { link, open, rename, unlink, type FileHandle } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import type { AnalysisOperationPort } from "../AnalysisProvider.js";
+import type { AnalysisOperationPort } from "../../ports/AnalysisProvider.js";
 import { parseBinaryTarget } from "../BinaryTargetResolver.js";
 import { enhancedInputSchemas } from "../../contracts/enhancedInputs.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   isConsoleBinaryTarget,
-  type BinaryArchitecture,
   type BinaryTarget,
 } from "../../domain/binaryTargetTypes.js";
 import { BinaryTargetError } from "../../domain/configurationErrors.js";
-import type { ExecutableFormatHint } from "../../domain/dosCom.js";
+import type { NativeLoadSelection } from "../../domain/rawBinary.js";
+import { CARTRIDGE_ARCHIVE_CONSOLE_FORMATS } from "../../domain/targetFormats.js";
+import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
 import type { EvidenceSubjectTarget } from "../../domain/evidence.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import { err, ok, type Result } from "../../domain/result.js";
@@ -119,10 +120,7 @@ export const runLocalRomTool = async (input: {
   readonly arguments: Readonly<Record<string, JsonValue>>;
   readonly signal: AbortSignal;
   readonly localBytes: boolean;
-  readonly formatHint?: ExecutableFormatHint | undefined;
-  readonly architecture?: BinaryArchitecture | undefined;
-  readonly entryPoint?: string | undefined;
-  readonly loadAddress?: string | undefined;
+  readonly loadSelection?: NativeLoadSelection | undefined;
   readonly exportTo?: RomStringExportTarget | undefined;
 }): Promise<Result<LocalRomRun, AnalysisError> | undefined> => {
   let target: BinaryTarget | LocalByteSource;
@@ -137,21 +135,23 @@ export const runLocalRomTool = async (input: {
     target = source.value;
     limitations.push(LOCAL_BYTES_LIMITATION);
   } else {
-    const parsed = await parseBinaryTarget(input.path, {
+    let parsed = await parseBinaryTarget(input.path, {
       signal: input.signal,
-      ...(input.formatHint === undefined
+      ...(input.loadSelection === undefined
         ? {}
-        : { formatHint: input.formatHint }),
-      ...(input.architecture === undefined
-        ? {}
-        : { architecture: input.architecture }),
-      ...(input.entryPoint === undefined
-        ? {}
-        : { entryPoint: input.entryPoint }),
-      ...(input.loadAddress === undefined
-        ? {}
-        : { loadAddress: input.loadAddress }),
+        : { loadSelection: input.loadSelection }),
     });
+    const consoleView =
+      parsed.ok &&
+      parsed.value.kind === "archive" &&
+      input.loadSelection?.format === undefined
+        ? CARTRIDGE_ARCHIVE_CONSOLE_FORMATS[parsed.value.format]
+        : undefined;
+    if (consoleView !== undefined)
+      parsed = await parseBinaryTarget(input.path, {
+        signal: input.signal,
+        loadSelection: { ...input.loadSelection, format: consoleView },
+      });
     if (parsed.ok) {
       if (
         parsed.value.kind !== "executable" ||
@@ -195,7 +195,7 @@ export const runLocalRomTool = async (input: {
         );
       }
     } else if (
-      input.formatHint === undefined &&
+      input.loadSelection?.format === undefined &&
       parsed.error instanceof BinaryTargetError &&
       parsed.error.constraint === "file_format_rejected"
     ) {
@@ -315,6 +315,7 @@ const writeJsonLinesFile = async <
   } catch (cause) {
     return failure(`Cannot create output beside ${finalPath}`, cause);
   }
+  const owner = new OwnedFileHandle(file);
   let fileOpen = true;
   const hash = createHash("sha256");
   let pending: string[] = [];
@@ -343,7 +344,7 @@ const writeJsonLinesFile = async <
     await flush();
     await file.sync();
     fileOpen = false;
-    await file.close();
+    await owner.close();
     if (target.overwrite) {
       await rename(stagedPath, finalPath);
     } else {
@@ -371,7 +372,7 @@ const writeJsonLinesFile = async <
   } catch (cause) {
     return failure(`Failed to write ${finalPath}`, cause);
   } finally {
-    if (fileOpen) await file.close().catch(() => undefined);
+    if (fileOpen) await owner.close().catch(() => undefined);
     if (!published) await unlink(stagedPath).catch(() => undefined);
   }
 };

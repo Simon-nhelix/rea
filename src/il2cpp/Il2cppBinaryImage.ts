@@ -1,45 +1,44 @@
+import { parseFailureFromCause } from "../domain/parseFailure.js";
 import { binaryMetadataArchitecture } from "../domain/binaryMetadataArchitecture.js";
 import {
   IL2CPP_SLICE_SELECTORS,
   type Il2cppBinaryArchitecture,
+  DEFAULT_IL2CPP_NATIVE_INDEX_BYTES,
 } from "../domain/il2cpp/il2cppMetadata.js";
 import {
   BinaryFormatFailure,
   BinaryMappingFailure,
+  BinaryReader,
   BinaryResourceFailure,
   createFileMappingIndex,
-  mappedFileOffset,
   isZeroFilledSpan,
   type BinaryContainer,
   type FileMappingIndex,
-} from "../native/metadata/BinaryContainer.js";
-import { readBinaryContainer } from "../native/metadata/readBinaryContainer.js";
+} from "../domain/binaryContainer.js";
+import {
+  readBinaryContainer,
+  readBinaryContainerCooperative,
+} from "../domain/native/readBinaryContainer.js";
 import {
   requireSelectedNativeImage,
   type SelectedNativeImage,
   type SliceSelectionInput,
-} from "../native/metadata/MachoSliceSelection.js";
+  selectMachoSlice,
+} from "../domain/apple/machoSliceSelection.js";
 import {
   parsePointerFixupsSteps,
   type PointerFixups,
-} from "../native/AppleMachoFixups.js";
-import {
-  parseMachoLayout,
-  UnsupportedMachoMetadataFormatError,
-} from "../native/AppleMachoSelection.js";
+} from "../domain/apple/appleMachoFixups.js";
+import { parseMachoLayout } from "../domain/apple/appleMachoSelection.js";
 import {
   readElfPointerValuesSteps,
   ElfPointerRelocationFailure,
   type ElfVirtualPointerWrites,
-} from "../native/metadata/ElfPointerRelocations.js";
-import {
-  Il2cppBinaryFormatFailure,
-  IL2CPP_BINARY_BYTES,
-} from "./Il2cppBinaryFormat.js";
+} from "../domain/native/elfPointerRelocations.js";
+import { Il2cppBinaryFormatFailure } from "./Il2cppBinaryFormat.js";
 
-/** Selection failures name the binary's inputs and IL2CPP's public spellings. */
+/** Selection failures name the binary's architecture input and IL2CPP's public spellings. */
 const IL2CPP_SLICE_SELECTION_INPUT: SliceSelectionInput = {
-  pathField: "binary_path",
   architectureField: "binary_architecture",
   spelling: Object.fromEntries(
     Object.entries(IL2CPP_SLICE_SELECTORS).map(([publicName, selector]) => [
@@ -51,8 +50,9 @@ const IL2CPP_SLICE_SELECTION_INPUT: SliceSelectionInput = {
 
 /**
  * Select the thin image of the caller's binary: IL2CPP's `binary_architecture`
- * maps onto the shared slice selector here, once, and a selection failure
- * names `binary_architecture` or `binary_path`.
+ * maps onto the shared slice selector here, once. A refused selection names
+ * `binary_architecture`; a universal container format failure is a target
+ * refusal at the binary's own path.
  */
 export const requireIl2cppBinaryImage = (
   operation: string,
@@ -71,10 +71,13 @@ export const requireIl2cppBinaryImage = (
   );
 
 export interface NativeImage {
-  readonly bytes: Buffer;
+  /** Stored file coordinates only; virtual translation and fixups stay separate. */
+  readonly stored: BinaryReader;
   readonly container: BinaryContainer;
   /** One image's immutable load mappings, shared by stored and loader-aware reads. */
   readonly fileMappings: FileMappingIndex;
+  /** Indexed executable load mappings for constant/log-time code ownership checks. */
+  readonly executableMappings: FileMappingIndex;
   readonly imageBase: bigint;
   /** ELF loader writes retain virtual identity; source bytes stay unchanged. */
   readonly elfPointerOverlay?: ElfVirtualPointerWrites;
@@ -82,26 +85,58 @@ export interface NativeImage {
   readonly machoPointerFixups?: PointerFixups;
 }
 
-/** Open one thin image; a universal Mach-O slice is selected before this. */
-export function* openImageSteps(image: Buffer): Generator<void, NativeImage> {
-  let container: BinaryContainer;
+const OPERATION = "inspect_il2cpp_metadata";
+
+const rejectContainer = (cause: unknown): never => {
+  if (cause instanceof BinaryResourceFailure)
+    throw new Il2cppBinaryFormatFailure(
+      "native-index-capacity",
+      cause.message,
+      cause.failure.limit.maximum,
+      "bytes",
+    );
+  // Bytes the native readers do not recognize, or recognize in a form they do
+  // not decode, are outside IL2CPP's binary coverage; only a recognized
+  // container that breaks its format is malformed.
+  if (cause instanceof BinaryFormatFailure)
+    throw new Il2cppBinaryFormatFailure(
+      cause.kind === "unsupported" || cause.kind === "unrecognized"
+        ? "unsupported-container"
+        : "malformed-container",
+      cause.message,
+    );
+  throw cause;
+};
+
+const readContainer = (image: Buffer): BinaryContainer => {
   try {
-    container = readBinaryContainer(image);
+    return readBinaryContainer(image, OPERATION);
   } catch (cause) {
-    if (cause instanceof BinaryResourceFailure)
-      throw new Il2cppBinaryFormatFailure(
-        "native-index-capacity",
-        cause.message,
-      );
-    if (cause instanceof BinaryFormatFailure)
-      throw new Il2cppBinaryFormatFailure(
-        cause.kind === "unsupported"
-          ? "unsupported-container"
-          : "malformed-container",
-        cause.message,
-      );
-    throw cause;
+    return rejectContainer(cause);
   }
+};
+
+export const readIl2cppBinaryContainerCooperative = async (
+  image: Buffer,
+  pause: () => Promise<void>,
+): Promise<BinaryContainer> => {
+  try {
+    return await readBinaryContainerCooperative(image, OPERATION, pause);
+  } catch (cause) {
+    return rejectContainer(cause);
+  }
+};
+
+/**
+ * Open one thin image; a universal Mach-O slice is selected before this.
+ * `maximumIndexBytes` is the caller's ELF pointer index allowance.
+ */
+export function* openImageSteps(
+  image: Buffer,
+  preparedContainer?: BinaryContainer,
+  maximumIndexBytes: number = DEFAULT_IL2CPP_NATIVE_INDEX_BYTES,
+): Generator<void, NativeImage> {
+  const container = preparedContainer ?? readContainer(image);
   if (container.bits !== 64 || container.byte_order !== "little")
     throw new Il2cppBinaryFormatFailure(
       "unsupported-container",
@@ -120,11 +155,22 @@ export function* openImageSteps(image: Buffer): Generator<void, NativeImage> {
           mappings: container.mappings,
           zeroFills: container.zero_fills,
         },
-        IL2CPP_BINARY_BYTES,
+        maximumIndexBytes,
+        { symbolResolution: "image-definitions" },
       );
   } catch (cause) {
-    if (cause instanceof ElfPointerRelocationFailure)
-      throw new Il2cppBinaryFormatFailure(cause.reason, cause.message);
+    if (cause instanceof ElfPointerRelocationFailure) {
+      if (cause.failure.kind === "limit" && cause.unit !== undefined)
+        throw new Il2cppBinaryFormatFailure(
+          "native-index-capacity",
+          cause.message,
+          cause.failure.limit.maximum,
+          cause.unit,
+          cause.failure.limit.name,
+        );
+      if (cause.reason !== "native-index-capacity")
+        throw new Il2cppBinaryFormatFailure(cause.reason, cause.message);
+    }
     if (cause instanceof BinaryFormatFailure)
       throw new Il2cppBinaryFormatFailure("malformed-container", cause.message);
     throw cause;
@@ -136,12 +182,25 @@ export function* openImageSteps(image: Buffer): Generator<void, NativeImage> {
     );
   let machoPointerFixups: PointerFixups | undefined;
   if (container.format === "macho") {
-    try {
-      const layout = parseMachoLayout(
-        image,
+    const selected = selectMachoSlice(image, {
+      mode: "admitted",
+      architecture:
         binaryMetadataArchitecture(container.architecture) ??
-          container.architecture,
+        container.architecture,
+      slice: undefined,
+    });
+    // The image is the thin slice already selected; a refusal means the
+    // container's architecture names no CPU family this reader decodes.
+    if (!selected.ok)
+      throw new Il2cppBinaryFormatFailure(
+        selected.error.kind === "target" &&
+          selected.error.failure.kind !== "unsupported"
+          ? "malformed-container"
+          : "unsupported-container",
+        selected.error.message,
       );
+    try {
+      const layout = parseMachoLayout(image, selected.value);
       machoPointerFixups = yield* parsePointerFixupsSteps(
         image,
         layout.fixups,
@@ -149,15 +208,13 @@ export function* openImageSteps(image: Buffer): Generator<void, NativeImage> {
         layout.baseAddress,
       );
     } catch (cause) {
-      if (cause instanceof UnsupportedMachoMetadataFormatError)
+      const failure = parseFailureFromCause(cause);
+      if (failure !== undefined)
         throw new Il2cppBinaryFormatFailure(
-          "unsupported-container",
-          cause.message,
-        );
-      if (cause instanceof RangeError || cause instanceof TypeError)
-        throw new Il2cppBinaryFormatFailure(
-          "malformed-container",
-          cause.message,
+          failure.kind === "unsupported"
+            ? "unsupported-container"
+            : "malformed-container",
+          failure.message,
         );
       throw cause;
     }
@@ -179,11 +236,15 @@ export function* openImageSteps(image: Buffer): Generator<void, NativeImage> {
     ) ??
     0n;
   return {
-    bytes: image,
+    stored: new BinaryReader(image, true, container.format),
     container,
     fileMappings: createFileMappingIndex(
       container.mappings,
       container.zero_fills,
+    ),
+    executableMappings: createFileMappingIndex(
+      container.executable_mappings ?? [],
+      [],
     ),
     imageBase,
     ...(elfPointerOverlay === undefined ? {} : { elfPointerOverlay }),
@@ -195,7 +256,7 @@ export function* openImageSteps(image: Buffer): Generator<void, NativeImage> {
 const readStoredWord = (image: NativeImage, address: bigint): bigint | null => {
   try {
     const offset = image.fileMappings.offset(address, 8);
-    return image.bytes.readBigUInt64LE(offset);
+    return image.stored.word(offset, 64);
   } catch (cause) {
     if (cause instanceof BinaryFormatFailure) return null;
     throw cause;
@@ -214,7 +275,7 @@ export const readUInt32 = (
       const value = image.elfPointerOverlay.unsignedAt(address, 4);
       return value === undefined ? "unknown" : Number(value);
     }
-    return image.bytes.readUInt32LE(image.fileMappings.offset(address, 4));
+    return image.stored.u32(image.fileMappings.offset(address, 4));
   } catch (cause) {
     if (cause instanceof BinaryFormatFailure) return null;
     throw cause;
@@ -293,10 +354,7 @@ export const hasPointerArrayCoverage = (
 export const isExecutable = (image: NativeImage, address: bigint): boolean => {
   try {
     const offset = image.fileMappings.offset(address, 1);
-    return (
-      offset ===
-      mappedFileOffset(image.container.executable_mappings ?? [], address, 1)
-    );
+    return offset === image.executableMappings.offset(address, 1);
   } catch (cause) {
     if (cause instanceof BinaryFormatFailure) return false;
     throw cause;

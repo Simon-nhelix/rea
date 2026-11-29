@@ -334,10 +334,10 @@ describe("consoleRom Saturn, NDS, Mega Drive, PCE, and multi-bank coordinates", 
     nds.writeUInt32LE(0x00010000, 0x2c); // arm9Size
     nds.writeUInt16LE(0xcf56, 0x15c); // Nintendo logo CRC
     expect(detectConsoleFormatFromHeader(nds, 0x40000, "/roms/ct.nds")).toBe(
-      "nds",
+      "nds-arm9",
     );
     const ndsAdmitted = admitConsoleTarget({
-      format: "nds",
+      format: "nds-arm9",
       headerBytes: nds,
       fileBytes: 0x40000,
     });

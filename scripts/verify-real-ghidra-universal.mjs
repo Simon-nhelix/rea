@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, mkdir, readFile, readdir, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
@@ -16,6 +15,7 @@ import {
   completeVerifierRun,
   assertVerifierCleanupComplete,
 } from "./lib/verifier-run.mjs";
+import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 
 if (process.argv.length !== 3 || process.env.GHIDRA_INSTALL_DIR === undefined)
   throw new Error(
@@ -27,7 +27,12 @@ const digest = (value) => createHash("sha256").update(value).digest("hex");
 const sha256 = digest(bytes);
 const run = createVerifierRun();
 const started = performance.now();
-const workspace = await mkdtemp(join(tmpdir(), "rea-universal-proof-"));
+const workspaceFixture = await VerifierFixture.open({
+  prefix: "rea-universal-proof-",
+  // Ghidra children use the workspace as TMPDIR; a plain root admits them on every host.
+  private: false,
+});
+const workspace = workspaceFixture.path;
 const runtime = join(workspace, "runtime");
 await mkdir(runtime);
 const transport = new StdioClientTransport({
@@ -140,7 +145,7 @@ try {
 }
 const completed = await completeVerifierRun(run);
 assertVerifierCleanupComplete(completed.process_lineage);
-await rm(workspace, { recursive: true, force: true });
+await workspaceFixture.release();
 process.stdout.write(
   JSON.stringify(
     {

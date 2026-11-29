@@ -10,7 +10,7 @@ import {
 } from "../domain/apple/machoContainer.js";
 import { MACHO_CPU_TYPES } from "../domain/apple/machoTargetSelection.js";
 import { AnalysisArtifactChangedError } from "../domain/analysisErrorCore.js";
-import { assertArtifactReadActive } from "../artifacts/ArtifactFileOperation.js";
+import { assertArtifactReadActive } from "../resources/index.js";
 
 /** Exact source range selected by the target resolver, never a second CPU choice. */
 export interface GhidraUniversalSlice extends UniversalMachOSlice {

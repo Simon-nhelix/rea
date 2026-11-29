@@ -1,0 +1,9 @@
+{
+  "src/application/romhacking/CodeReferenceService.ts": 12,
+  "src/domain/consoleRom.ts": 106,
+  "src/domain/dosLinearExecutable.ts": 18,
+  "src/domain/dosRealModeImage.ts": 3,
+  "src/domain/romCodeReferenceArchScanners.ts": 10,
+  "src/domain/romCodeReferences.ts": 1,
+  "src/domain/romGpInitializer.ts": 3
+}

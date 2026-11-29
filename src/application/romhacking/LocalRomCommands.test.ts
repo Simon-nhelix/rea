@@ -139,10 +139,12 @@ describe("mapped raw and disc reads", () => {
         },
         signal,
         localBytes: false,
-        formatHint: "raw-binary",
-        architecture: "arm",
-        loadAddress: "0x08000000",
-        entryPoint: "0x08000000",
+        loadSelection: {
+          format: "raw-binary",
+          architecture: "arm",
+          baseAddress: "0x08000000",
+          entryPoint: "0x08000000",
+        },
       });
       expect(result?.ok).toBe(true);
       if (!result?.ok) return;
@@ -411,7 +413,7 @@ describe("DOS program local reads", () => {
       arguments: { query: "PRESS", encoding: "ascii" },
       signal,
       localBytes: false,
-      formatHint: "dos-com",
+      loadSelection: { format: "dos-com" },
     });
     expect(run?.ok).toBe(true);
     if (run === undefined || !run.ok) return;

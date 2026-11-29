@@ -1,23 +1,25 @@
-import { parseFailureAnalysisError } from "../domain/parseFailureAnalysisError.js";
-import { ELECTRON_FUSE_PROVIDER_IDENTITY } from "./ElectronFuseProviderIdentity.js";
-import { ArtifactReaderFailure } from "../artifacts/ArtifactReader.js";
 import {
+  parseFailureAnalysisError,
+  parseLimitConstraint,
+} from "../domain/parseFailureAnalysisError.js";
+import { ELECTRON_FUSE_PROVIDER_IDENTITY } from "./ElectronFuseProviderIdentity.js";
+import {
+  artifactFileCleanupError,
+  ArtifactReaderFailure,
   ArtifactFileCleanupFailure,
   artifactFileCompletion,
-  artifactFileCancellationCause,
-  bindArtifactFileCleanup,
-} from "../artifacts/ArtifactFileOperation.js";
-import { ProviderCleanupError } from "../domain/providerCleanupError.js";
-import { analysisErrorWithCleanupFailure } from "../domain/analysisErrorCleanup.js";
+  artifactFileCancellationError,
+} from "../resources/index.js";
+import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { regularFileCancellation } from "../filesystem/OwnedRegularFile.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisAccessDeniedError,
   AnalysisArtifactChangedError,
-  AnalysisCancelledError,
   AnalysisInputError,
   AnalysisOutputError,
-  AnalysisResourceConstraintError,
+  cancelledBy,
+  carriedReason,
 } from "../domain/analysisErrorCore.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
@@ -28,6 +30,7 @@ import {
 } from "../filesystem/RegularFile.js";
 import { ElectronFusePathFailure } from "./ElectronFusePath.js";
 import { ElectronFuseResourceFailure } from "./ElectronFuseReader.js";
+import { errorMessage } from "../kernel/errorMessage.js";
 
 const OPERATION = "inspect_electron_fuses";
 
@@ -38,14 +41,12 @@ export const electronFuseFailure = (
   operation = OPERATION,
 ): AnalysisError => {
   if (cause instanceof AnalysisError) return cause;
-  if (cause instanceof ArtifactReaderFailure && cause.cleanup !== undefined) {
-    const cleanup = new ProviderCleanupError(
-      ELECTRON_FUSE_PROVIDER_IDENTITY.id,
-      cause.cleanup.resources,
-      { reason: cause.cleanup.reason },
-      { operation, cause },
-    );
-    bindArtifactFileCleanup(cause, cleanup);
+  const cleanup = artifactFileCleanupError(
+    cause,
+    ELECTRON_FUSE_PROVIDER_IDENTITY.id,
+    operation,
+  );
+  if (cleanup !== undefined) {
     if (cause instanceof ArtifactFileCleanupFailure) {
       const outcome = cause.fileCleanupFailure.outcome;
       const cancellation = artifactFileCompletion(cause)?.cancellation;
@@ -54,49 +55,44 @@ export const electronFuseFailure = (
           ? electronFuseFailure(outcome.cause, path, operation)
           : cancellation === undefined
             ? undefined
-            : new AnalysisCancelledError(operation, {
-                cause: cancellation.reason,
-              });
+            : cancelledBy(operation, carriedReason(cancellation.reason));
       if (primary !== undefined)
-        return analysisErrorWithCleanupFailure(
+        return analysisErrorWithCleanupDependencies(
           primary,
           cleanup,
           operation,
-        ).bindCleanupDependencies([primary, cleanup]);
+        );
     }
     return cleanup;
   }
   if (cause instanceof ArtifactReaderFailure && cause.reason === "cancelled")
-    return new AnalysisCancelledError(operation, {
-      cause: artifactFileCancellationCause(cause),
-    });
+    return artifactFileCancellationError(operation, cause);
   const cancellation = regularFileCancellation(cause);
   if (cancellation !== undefined)
-    return new AnalysisCancelledError(operation, {
-      cause: cancellation.reason,
-    });
+    return cancelledBy(operation, carriedReason(cancellation.reason));
   if (cause instanceof ElectronFusePathFailure)
     return new AnalysisInputError(operation, { cause }, [
       { path: ["path"], reason: cause.reason, message: cause.message },
     ]);
-  if (cause instanceof ElectronFuseResourceFailure)
-    return new AnalysisResourceConstraintError(
+  if (cause instanceof ElectronFuseResourceFailure) {
+    const { name, maximum } = cause.limit;
+    const fileSize = name === "maximum_input_bytes";
+    return parseLimitConstraint(
       operation,
-      cause.boundary === "file-size" ? "file-size" : "capacity",
-      cause.message,
-      cause.boundary === "file-size"
-        ? { maximum_input_bytes: 1024 * 1024 * 1024 }
-        : { maximum_sentinels_per_slice: 32 },
+      fileSize ? "file-size" : "capacity",
+      cause,
       {
-        cause,
+        legacyMaximumKey: name,
         ...fixedAllowanceOptions(
-          cause.boundary === "file-size"
-            ? "the 1 GiB Electron fuse input allowance"
+          fileSize
+            ? "the Electron fuse input allowance"
             : "The Electron fuse sentinel inventory",
-          cause.boundary === "file-size" ? "input" : "count",
+          fileSize ? "input" : "count",
+          { limit: maximum, unit: fileSize ? "bytes" : "sentinels per slice" },
         ),
       },
     );
+  }
   const formatFailure = parseFailureAnalysisError(operation, path, cause);
   if (formatFailure !== undefined) return formatFailure;
   if (cause instanceof RegularFileChangedError)
@@ -142,7 +138,7 @@ export const electronFuseFailure = (
       cause,
       diagnostics: {
         path,
-        reason: cause instanceof Error ? cause.message : String(cause),
+        reason: errorMessage(cause),
       },
     },
   );

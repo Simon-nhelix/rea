@@ -2,8 +2,9 @@ import { batchDecompileResultSchema } from "../../../src/domain/native/batchDeco
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { describe, expect, it } from "vitest";
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/client/validators/ajv";
-import { CONSOLE_TARGET_FORMATS } from "../../../src/domain/consoleRom.js";
+import { CONSOLE_TARGET_FORMATS } from "../../../src/domain/targetFormats.js";
 import { toolOutputSchemaWithMetadata } from "../../../src/contracts/toolSchemaMetadata.js";
+import { SUPPORTED_GHIDRA_VERSION } from "../../../src/ghidra/GhidraReleasePolicy.js";
 import { connectGhidraMcp, ghidraFixtureResult } from "./ghidraMcpHarness.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { ok } from "../../../src/domain/result.js";
@@ -55,7 +56,7 @@ describe("Ghidra MCP capability routing", () => {
       expect(sessionStatus.result).toMatchObject({
         open: true,
         analysis_provider_binding: {
-          provider: { id: "ghidra", version: "12.1.4" },
+          provider: { id: "ghidra", version: SUPPORTED_GHIDRA_VERSION },
         },
       });
       // Reuse a production-shaped session observation to verify that every
@@ -81,7 +82,7 @@ describe("Ghidra MCP capability routing", () => {
                   xbox: "x86",
                   "dc-bin": "sh4",
                   saturn: "sh2",
-                  nds: "arm",
+                  "nds-arm9": "arm",
                   md: "68000",
                   pce: "6502",
                   "gc-dol": "gekko",

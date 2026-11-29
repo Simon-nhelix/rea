@@ -1,13 +1,20 @@
 import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
 import { readFile } from "node:fs/promises";
 
-import { z } from "incur";
 import type { Logger } from "pino";
+import { z } from "zod";
 
 import type { DirectAnalysis } from "../composition/directAnalysis.js";
-import { CLI_COMMANDS } from "../cliCommandNames.js";
+import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
+import { openBinaryLoadSelection } from "../contracts/sessionLifecycleInputs.js";
 import { logCliCommand } from "../cliLogging.js";
-import { executableFormatHintSchema } from "../domain/dosCom.js";
+import { TARGET_FORMAT_HINTS } from "../domain/targetFormats.js";
+import {
+  binaryArchitectureSchema,
+  rawBinaryBaseAddressSchema,
+  rawBinaryEntryPointSchema,
+} from "../domain/rawBinary.js";
+import { analysisProviderSelectorSchema } from "../domain/providerSelection.js";
 import {
   POINTER_BASE_MODES,
   POINTER_FORMS,
@@ -24,31 +31,79 @@ import { inspectDiscImage } from "../application/romhacking/LocalByteSource.js";
 import { REA_WORKFLOW_PROVIDER } from "../domain/investigationProviders.js";
 import { createEvidence } from "../domain/evidence.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
-import {
-  cliDecimalField,
-  directAnalysisOptionsFromCli,
-  nativeOpenOptionFields,
-  type NativeOpenCliFlags,
-} from "./options.js";
+import { registerCliCommand } from "./commandRegistry.js";
+import { cliDecimalField } from "./options.js";
 import type { CliInstance } from "./types.js";
+import { errorMessage } from "../kernel/errorMessage.js";
 
-/** `--target-format` for ROM text tools: native formats plus plain `data` bytes. */
-const romOpenOptionFields = {
-  ...nativeOpenOptionFields,
-  "target-format": z
-    .enum([...executableFormatHintSchema.options, "data"])
+/** Native formats a ROM text tool opens; ESP flash archives are not ROM memory. */
+const ROM_TARGET_FORMATS = TARGET_FORMAT_HINTS.filter(
+  (format) => format !== "esp-flash-image",
+);
+
+/**
+ * Target interpretation flags of the ROM text tools: the native open fields
+ * plus `data`, which reads the file as plain bytes. The pointer commands own
+ * `--base-address` as the value added to each pointer, so they take these
+ * fields without the raw load base.
+ */
+const romTargetOptionFields = {
+  targetFormat: z
+    .enum([...ROM_TARGET_FORMATS, "data"])
     .optional()
     .describe(
       "Explicit format; 'data' reads the file as plain bytes (a .cue sheet as its first data track's user data); omission detects the format and falls back to data when it is not recognized",
     ),
+  architecture: binaryArchitectureSchema
+    .optional()
+    .describe(
+      "Caller-supplied CPU family; required with --target-format raw-binary, refused with console formats",
+    ),
+  entryPoint: rawBinaryEntryPointSchema
+    .optional()
+    .describe(
+      "Caller-supplied code entry address (0xhex); required with --target-format raw-binary, optional with console formats",
+    ),
+  provider: analysisProviderSelectorSchema
+    .optional()
+    .describe(
+      "Bind deep analysis to a provider ID or use deterministic auto selection",
+    ),
 };
 
-type RomOpenCliFlags = Omit<NativeOpenCliFlags, "target-format"> & {
-  readonly "target-format"?:
-    | NativeOpenCliFlags["target-format"]
+/** ROM target flags plus the raw load base of a raw-binary target. */
+const romOpenOptionFields = {
+  ...romTargetOptionFields,
+  baseAddress: rawBinaryBaseAddressSchema
+    .optional()
+    .describe(
+      "Address of raw file offset 0 (0xhex) when it differs from --entry-point; raw-binary only",
+    ),
+};
+
+interface RomOpenCliFlags {
+  readonly targetFormat?:
+    | (typeof ROM_TARGET_FORMATS)[number]
     | "data"
     | undefined;
-};
+  readonly architecture?: z.output<typeof binaryArchitectureSchema> | undefined;
+  readonly entryPoint?: string | undefined;
+  readonly baseAddress?: string | undefined;
+  readonly provider?:
+    | z.output<typeof analysisProviderSelectorSchema>
+    | undefined;
+}
+
+/**
+ * Open flags of a pointer command. Its `--base-address` is the pointer base,
+ * so a raw-binary target maps file offset 0 at `--entry-point`.
+ */
+const pointerOpenFlags = (options: RomOpenCliFlags): RomOpenCliFlags => ({
+  targetFormat: options.targetFormat,
+  architecture: options.architecture,
+  entryPoint: options.entryPoint,
+  provider: options.provider,
+});
 
 /** Map ROM CLI flags to one-shot options; `data` selects plain local bytes. */
 const romAnalysisOptionsFromCli = (
@@ -56,13 +111,18 @@ const romAnalysisOptionsFromCli = (
   options: RomOpenCliFlags,
   stringExport?: { readonly path: string; readonly overwrite: boolean },
 ) => {
-  const format = options["target-format"];
-  const base = directAnalysisOptionsFromCli(logger, {
-    ...options,
-    "target-format": format === "data" ? undefined : format,
+  const format = options.targetFormat;
+  const loadSelection = openBinaryLoadSelection({
+    ...(format === undefined || format === "data" ? {} : { format }),
+    architecture: options.architecture,
+    entry_point: options.entryPoint,
+    base_address: options.baseAddress,
   });
   return {
-    ...base,
+    logger,
+    snapshotPath: undefined,
+    ...(options.provider === undefined ? {} : { providerId: options.provider }),
+    ...(Object.keys(loadSelection).length === 0 ? {} : { loadSelection }),
     ...(format === "data" ? { localBytes: true } : {}),
     ...(stringExport === undefined ? {} : { stringExport }),
   };
@@ -175,9 +235,7 @@ const readControlCodeDeclarations = async (
     try {
       source = await readFile(file, "utf8");
     } catch (cause) {
-      fail(
-        `--control-codes could not read ${file}: ${cause instanceof Error ? cause.message : String(cause)}`,
-      );
+      fail(`--control-codes could not read ${file}: ${errorMessage(cause)}`);
     }
   }
   let value: unknown;
@@ -185,7 +243,7 @@ const readControlCodeDeclarations = async (
     value = JSON.parse(source ?? "");
   } catch (cause) {
     fail(
-      `Control code declarations are not valid JSON: ${cause instanceof Error ? cause.message : String(cause)}`,
+      `Control code declarations are not valid JSON: ${errorMessage(cause)}`,
     );
   }
   const parsed = romControlCodeDeclarationsSchema.safeParse(value);
@@ -245,7 +303,7 @@ export const registerRomHackingCommands = (
   logger: Logger,
   runDirectAnalysis: DirectAnalysis["runDirectAnalysis"],
 ): void => {
-  cli.command(CLI_COMMANDS.searchRomStrings, {
+  registerCliCommand(cli, CLI_COMMANDS.searchRomStrings, {
     description:
       "Search or scan console ROM memory for Shift-JIS, EUC-JP, UTF, ASCII, or custom .tbl text",
     args: z.object({
@@ -476,7 +534,7 @@ export const registerRomHackingCommands = (
     },
   });
 
-  cli.command(CLI_COMMANDS.scanPointerTable, {
+  registerCliCommand(cli, CLI_COMMANDS.scanPointerTable, {
     description:
       "Scan a 16/24/32-bit pointer table in console ROM or executable memory with string previews and xrefs",
     args: z.object({
@@ -617,7 +675,7 @@ export const registerRomHackingCommands = (
         .describe("Replace an existing --output file"),
       ...pointerSegmentOptions,
       ...romWordFormatOptions,
-      ...romOpenOptionFields,
+      ...romTargetOptionFields,
     }),
     run: ({ args, options }) => {
       const resolvedTablePath = options.tablePath ?? options.tblPath;
@@ -668,7 +726,7 @@ export const registerRomHackingCommands = (
           },
           romAnalysisOptionsFromCli(
             logger,
-            options,
+            pointerOpenFlags(options),
             options.output === undefined
               ? undefined
               : { path: options.output, overwrite: options.overwrite },
@@ -678,7 +736,7 @@ export const registerRomHackingCommands = (
     },
   });
 
-  cli.command(CLI_COMMANDS.discoverPointerTables, {
+  registerCliCommand(cli, CLI_COMMANDS.discoverPointerTables, {
     description:
       "Automatically discover candidate string pointer tables in console ROM or executable memory",
     args: z.object({
@@ -834,7 +892,7 @@ export const registerRomHackingCommands = (
           "Keep only tables whose coverage ratio reaches this value (1 = every string start in the region is a target)",
         ),
       ...romWordFormatOptions,
-      ...romOpenOptionFields,
+      ...romTargetOptionFields,
     }),
     run: ({ args, options }) => {
       const resolvedTablePath = options.tablePath ?? options.tblPath;
@@ -884,13 +942,13 @@ export const registerRomHackingCommands = (
             resolve_xrefs: resolvedXrefs,
             ...romWordFormatArguments(options),
           },
-          romAnalysisOptionsFromCli(logger, options),
+          romAnalysisOptionsFromCli(logger, pointerOpenFlags(options)),
         ).then(projectCliAnalysisResult),
       );
     },
   });
 
-  cli.command(CLI_COMMANDS.findCodeCaves, {
+  registerCliCommand(cli, CLI_COMMANDS.findCodeCaves, {
     description:
       "Find contiguous padding caves (0x00/0xFF) in console ROM or executable segments for font hooks and relocated text",
     args: z.object({
@@ -1005,7 +1063,7 @@ export const registerDiscImageCommand = (
   cli: CliInstance,
   logger: Logger,
 ): void => {
-  cli.command(CLI_COMMANDS.inspectDiscImage, {
+  registerCliCommand(cli, CLI_COMMANDS.inspectDiscImage, {
     description:
       "Inspect a .cue, .gdi, 2048-byte-sector .iso, or 2352-byte-sector .bin disc image: data-track layout, boot headers (PC Engine IPL, Sega IP.BIN, PlayStation SYSTEM.CNF), ISO9660 directory tree, unallocated gaps, and LBA/offset-to-file resolution",
     args: z.object({

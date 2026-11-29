@@ -6,15 +6,17 @@ import {
   extractDataTrackUserData,
   parseCueSheet,
   parseGdiSheet,
-  parseIso9660FileSystem,
   parsePceCdIpl,
-  parsePlayStationSystemCnf,
-  parseSegaIpBin,
   RAW_CD_SECTOR_BYTES,
-  resolveDiscLocations,
   resolveFirstDataTrack,
   resolveGdiDataTrack,
 } from "./discImage.js";
+import {
+  parseIso9660FileSystem,
+  parsePlayStationSystemCnf,
+  parseSegaIpBin,
+  resolveDiscLocations,
+} from "./iso9660.js";
 
 /** Redump-style multi-file sheet: audio track 1, data track 2 with a pregap. */
 const MULTI_FILE_CUE = [

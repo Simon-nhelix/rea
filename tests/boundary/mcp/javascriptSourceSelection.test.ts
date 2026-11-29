@@ -1,3 +1,7 @@
+import {
+  canonicalInputSchema,
+  canonicalOutputSchema,
+} from "../../fixtures/canonicalOutputSchema.js";
 import { Client } from "@modelcontextprotocol/client";
 import { createPackageWithOptions } from "@electron/asar";
 import { Ajv2020 } from "ajv/dist/2020.js";
@@ -41,7 +45,6 @@ const createSelectionClient = () => {
       PATH: process.env.PATH ?? "",
       NODE_OPTIONS: "--max-old-space-size=512 --max-semi-space-size=8",
       // Exact advertised constraints require the complete schema profile.
-      REA_MCP_INPUT_SCHEMA_PROFILE: "full",
     },
     stderr: "pipe",
   });
@@ -62,7 +65,7 @@ it("resolves ESM whitespace specifiers through the public application tool", asy
     await client.connect(transport);
     const output = await client.callTool({
       name: "analyze_javascript_application",
-      arguments: { input_path: root },
+      arguments: { detail: "complete", input_path: root },
     });
     expect(output.isError, JSON.stringify(output.content)).not.toBe(true);
     const result = javascriptApplicationAnalysisResultSchema.parse(
@@ -100,7 +103,7 @@ it("retains missing ASAR native-addon inventory through the public application t
     await client.connect(transport);
     const output = await client.callTool({
       name: "analyze_javascript_application",
-      arguments: { input_path: archive },
+      arguments: { detail: "complete", input_path: archive },
     });
     expect(output.isError, JSON.stringify(output.content)).not.toBe(true);
     const result = javascriptApplicationAnalysisResultSchema.parse(
@@ -142,7 +145,7 @@ it("advertises exact source selection and retains its scope through summary, Evi
     const validate = new Ajv2020({
       strict: false,
       validateFormats: false,
-    }).compile(schema);
+    }).compile(canonicalInputSchema("analyze_javascript_application"));
     expect(validate({ input_path: root, source_paths: ["main.mjs"] })).toBe(
       true,
     );
@@ -157,14 +160,12 @@ it("advertises exact source selection and retains its scope through summary, Evi
       },
     });
     expect(selected.isError, JSON.stringify(selected.content)).not.toBe(true);
-    if (definition?.outputSchema === undefined)
+    if (definition === undefined)
       throw new Error("Missing advertised application output contract");
     const validateOutput = new Ajv2020({
       strict: false,
       validateFormats: false,
-    }).compile(
-      z.record(z.string(), z.unknown()).parse(definition.outputSchema),
-    );
+    }).compile(canonicalOutputSchema(definition.name));
     expect(
       validateOutput(selected.structuredContent),
       JSON.stringify(validateOutput.errors),
@@ -219,7 +220,7 @@ it("advertises exact source selection and retains its scope through summary, Evi
     ]) {
       const invalid = await client.callTool({
         name: "analyze_javascript_application",
-        arguments: { input_path: root, source_paths },
+        arguments: { detail: "complete", input_path: root, source_paths },
       });
       expect(invalid.isError).toBe(true);
       const text = invalid.content.find((item) => item.type === "text");
@@ -237,7 +238,11 @@ it("advertises exact source selection and retains its scope through summary, Evi
     }
     const next = await client.callTool({
       name: "analyze_javascript_application",
-      arguments: { input_path: root, source_paths: ["main.mjs"] },
+      arguments: {
+        detail: "complete",
+        input_path: root,
+        source_paths: ["main.mjs"],
+      },
     });
     expect(next.isError).not.toBe(true);
     expect(
@@ -269,6 +274,7 @@ it("selects nested ASAR paths and distinguishes missing inventoried bytes from i
     const nested = await client.callTool({
       name: "analyze_javascript_application",
       arguments: {
+        detail: "complete",
         input_path: nestedRoot,
         source_paths: ["nested.asar/main.mjs"],
       },
@@ -302,7 +308,11 @@ it("selects nested ASAR paths and distinguishes missing inventoried bytes from i
     await rm(join(unpacked + ".unpacked", "main.mjs"));
     const unavailable = await client.callTool({
       name: "analyze_javascript_application",
-      arguments: { input_path: unpacked, source_paths: ["main.mjs"] },
+      arguments: {
+        detail: "complete",
+        input_path: unpacked,
+        source_paths: ["main.mjs"],
+      },
     });
     expect(unavailable.isError).toBe(true);
     const unavailableText = unavailable.content.find(
@@ -339,7 +349,11 @@ it("accepts ASAR headers with long legal JSON whitespace through the public appl
     await client.connect(transport);
     const output = await client.callTool({
       name: "analyze_javascript_application",
-      arguments: { input_path: archive, source_paths: ["main.mjs"] },
+      arguments: {
+        detail: "complete",
+        input_path: archive,
+        source_paths: ["main.mjs"],
+      },
     });
     expect(output.isError, JSON.stringify(output.content)).not.toBe(true);
     const result = javascriptApplicationAnalysisResultSchema.parse(
@@ -384,7 +398,7 @@ it("does not parse ASAR-looking JSON beyond the declared JSON extent through MCP
     await client.connect(transport);
     const output = await client.callTool({
       name: "analyze_javascript_application",
-      arguments: { input_path: archive },
+      arguments: { detail: "complete", input_path: archive },
     });
     expect(output.isError).toBe(true);
     const message = output.content.find((item) => item.type === "text");
@@ -392,8 +406,8 @@ it("does not parse ASAR-looking JSON beyond the declared JSON extent through MCP
       throw new Error("Missing invalid ASAR response");
     expect(JSON.parse(message.text)).toMatchObject({
       error: {
-        code: "artifact_operation_failed",
-        details: { reason: "format" },
+        code: "unsupported_target",
+        details: { path: archive, failure_kind: "unsupported" },
       },
     });
     await client.ping();

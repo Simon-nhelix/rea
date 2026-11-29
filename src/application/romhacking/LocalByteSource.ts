@@ -10,23 +10,27 @@ import {
   extractDataTrackUserData,
   parseCueSheet,
   parseGdiSheet,
-  parseIso9660FileSystem,
   parsePceCdIpl,
-  parsePlayStationSystemCnf,
-  parseSegaIpBin,
   RAW_SECTOR_HEADER_BYTES,
-  resolveDiscLocations,
   resolveFirstDataTrack,
   resolveGdiDataTrack,
   type DataTrackLayout,
   type DataTrackUserData,
+  type PceCdIpl,
+} from "../../domain/discImage.js";
+import {
+  parseIso9660FileSystem,
+  parsePlayStationSystemCnf,
+  parseSegaIpBin,
+  resolveDiscLocations,
   type DiscResolvedLocation,
   type Iso9660FileSystem,
-  type PceCdIpl,
   type PlayStationSystemCnf,
   type SegaIpBin,
-} from "../../domain/discImage.js";
+} from "../../domain/iso9660.js";
 import { detectN64ByteOrder, unswapN64Bytes } from "../../domain/consoleRom.js";
+import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
+import { withOwnedFileHandle } from "../../filesystem/OwnedRegularFile.js";
 import {
   RegularFileCapacityError,
   readStableFileBytes,
@@ -140,20 +144,24 @@ const readWholeFile = async (
   operation: string,
   path: string,
 ): Promise<Result<Buffer, AnalysisError>> => {
-  let handle;
   try {
-    handle = await open(path, "r");
-    if (!(await handle.stat()).isFile())
-      return err(inputError(operation, `${path} is not a regular file`));
-    return ok(
-      await readStableFileBytes(handle, path, bufferConstants.MAX_LENGTH, {
-        symlinks: "follow",
-      }),
+    const opened = await open(path, "r");
+    return await withOwnedFileHandle(
+      path,
+      new OwnedFileHandle(opened),
+      {},
+      async (handle) => {
+        if (!(await handle.stat()).isFile())
+          return err(inputError(operation, `${path} is not a regular file`));
+        return ok(
+          await readStableFileBytes(handle, path, bufferConstants.MAX_LENGTH, {
+            symlinks: "follow",
+          }),
+        );
+      },
     );
   } catch (cause) {
     return err(readFailure(operation, path, cause));
-  } finally {
-    await handle?.close();
   }
 };
 
@@ -162,24 +170,32 @@ const detectRawBinLayout = async (
   operation: string,
   path: string,
 ): Promise<Result<DataTrackLayout | undefined, AnalysisError>> => {
-  let handle;
   try {
-    handle = await open(path, "r");
-    if (!(await handle.stat()).isFile())
-      return err(inputError(operation, `${path} is not a regular file`));
-    const prefix = await readStableFilePrefix(
-      handle,
+    const opened = await open(path, "r");
+    return await withOwnedFileHandle(
       path,
-      RAW_SECTOR_HEADER_BYTES,
-      { symlinks: "follow" },
-    );
-    return ok(
-      detectRawSectorLayout(basename(path), prefix.bytes, Number(prefix.size)),
+      new OwnedFileHandle(opened),
+      {},
+      async (handle) => {
+        if (!(await handle.stat()).isFile())
+          return err(inputError(operation, `${path} is not a regular file`));
+        const prefix = await readStableFilePrefix(
+          handle,
+          path,
+          RAW_SECTOR_HEADER_BYTES,
+          { symlinks: "follow" },
+        );
+        return ok(
+          detectRawSectorLayout(
+            basename(path),
+            prefix.bytes,
+            Number(prefix.size),
+          ),
+        );
+      },
     );
   } catch (cause) {
     return err(readFailure(operation, path, cause));
-  } finally {
-    await handle?.close();
   }
 };
 

@@ -35,6 +35,7 @@ import {
   pointerTableCoverageSchema,
   type RomTerminatorUnit,
 } from "./romPointerSegments.js";
+import { byteToHex } from "../kernel/byteToHex.js";
 
 /** Supported ROM text encodings for localization and string extraction. */
 export const ROM_TEXT_ENCODINGS = [
@@ -620,7 +621,7 @@ export const encodeRomQueryString = (
 };
 
 const HEX_BYTE: readonly string[] = Array.from({ length: 256 }, (_, b) =>
-  b.toString(16).padStart(2, "0"),
+  byteToHex(b),
 );
 
 /** Format a Uint8Array as space-separated hex byte pairs for search_bytes or display. */

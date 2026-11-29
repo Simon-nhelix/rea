@@ -1,12 +1,13 @@
 import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
-import { z } from "incur";
+import { z } from "zod";
 import type { Logger } from "pino";
 import { CodeReferenceService } from "../application/romhacking/CodeReferenceService.js";
-import { CLI_COMMANDS } from "../cliCommandNames.js";
+import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
 import { logCliCommand } from "../cliLogging.js";
 import { CODE_REFERENCE_ARCHITECTURES } from "../domain/romCodeReferences.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { withCommandCancellation } from "./commandCancellation.js";
+import { registerCliCommand } from "./commandRegistry.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
 import type { CliInstance } from "./types.js";
 
@@ -41,7 +42,7 @@ export const registerCodeReferenceCommands = (
   logger: Logger,
 ): void => {
   const service = new CodeReferenceService();
-  cli.command(CLI_COMMANDS.findCodeReferences, {
+  registerCliCommand(cli, CLI_COMMANDS.findCodeReferences, {
     description:
       "Find static call/jump, address-formation, PC-literal, block-transfer, and pointer-word references to addresses across code files (MIPS, SuperH, 65816, 6502/HuC6280, ARM/Thumb, x86 DOS, TLCS-900/H)",
     options: z.object({

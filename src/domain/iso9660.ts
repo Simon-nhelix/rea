@@ -1,5 +1,6 @@
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 import { CD_USER_DATA_BYTES } from "./discImage.js";
+import { knownCoverage } from "./coverageAccumulator.js";
 
 export type SegaIpBin = {
   readonly platform: "saturn" | "dreamcast" | "sega-cd";
@@ -528,7 +529,7 @@ export const parseIso9660FileSystem = (
     extent_base_candidates: candidates,
     files: walked.files,
     metadata_extents: metadata,
-    allocation_coverage: limitations.length === 0 ? "complete" : "partial",
+    allocation_coverage: knownCoverage(limitations.length === 0),
     limitations: [
       ...limitations,
       "Unallocated gaps describe only examined ISO9660 allocations; they do not prove that a game does not load raw sectors there.",

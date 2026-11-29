@@ -1,3 +1,4 @@
+import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -8,7 +9,7 @@ import { z } from "zod";
 
 import { createServer } from "../../../src/server/createServer.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
-import type { AnalysisProvider } from "../../../src/application/AnalysisProvider.js";
+import type { AnalysisProvider } from "../../../src/ports/AnalysisProvider.js";
 import { createAnalysisProfile } from "../../../src/domain/analysisProfile.js";
 import { ProviderAdapterError } from "../../../src/domain/providerAdapterError.js";
 import { err, ok } from "../../../src/domain/result.js";
@@ -18,10 +19,12 @@ import {
   createTestBinarySession,
 } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { silentLogger } from "../../../src/logger.js";
 import { GHIDRA_PROVIDER_IDENTITY } from "../../../src/ghidra/GhidraProviderMetadata.js";
 import { RAW_ONLY_ARCHITECTURES } from "../../../src/domain/binaryTargetTypes.js";
 import type { CallToolResult } from "@modelcontextprotocol/server";
+import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 const connect = async (
   provider: AnalysisProvider = createCacheProvider([]),
@@ -31,7 +34,10 @@ const connect = async (
     { kind: "session", session },
     { logger: silentLogger },
   );
-  const client = new Client({ name: "raw-binary-mcp", version: "1" });
+  const client = new Client(
+    { name: "raw-binary-mcp", version: "1" },
+    { jsonSchemaValidator: createMcpSchemaValidation() },
+  );
   onTestFinished(async () => {
     await client.close();
     await server.close();
@@ -177,7 +183,16 @@ it.each([
       },
     });
     expect(opened.isError).toBe(true);
-    expect(JSON.stringify(opened.content)).toContain(reason);
+    expect(parseMcpToolError(opened)).toMatchObject({
+      error: {
+        code: "invalid_request",
+        details: {
+          reason: expect.stringContaining(reason),
+          constraint: "load_selection_rejected",
+          field: "entry_point",
+        },
+      },
+    });
     expect(session.activeTarget()).toBeUndefined();
   },
 );
@@ -207,13 +222,13 @@ it("reuses a canonical raw entry and replaces the session when the entry changes
     resolveAnalysisProfile: (target) => {
       if (target.format !== "raw-binary")
         throw new Error("expected raw binary");
-      resolved.push(target.entryPoint);
+      resolved.push(target.rawLoad.entryPoint);
       return Promise.resolve(
         ok({
           profile: createAnalysisProfile(
             { ...fixture.identity(), version: "1" },
             {
-              entry_point: target.entryPoint,
+              entry_point: target.rawLoad.entryPoint,
             },
           ),
         }),
@@ -222,15 +237,15 @@ it("reuses a canonical raw entry and replaces the session when the entry changes
     createClient: (target) => {
       if (target.format !== "raw-binary")
         throw new Error("expected raw binary");
-      created.push(target.entryPoint);
+      created.push(target.rawLoad.entryPoint);
       return {
         execute: (operation) => {
           if (operation !== "health" && operation !== "address_name")
             throw new Error(`unexpected fixture operation: ${operation}`);
-          return Promise.resolve(observed(target.entryPoint));
+          return Promise.resolve(observed(target.rawLoad.entryPoint));
         },
         close: () => {
-          closed.push(target.entryPoint);
+          closed.push(target.rawLoad.entryPoint);
           return Promise.resolve(ok(null));
         },
       };
@@ -242,9 +257,8 @@ it("reuses a canonical raw entry and replaces the session when the entry changes
     response: CallToolResult,
   ) => {
     const tool = tools.find((candidate) => candidate.name === name);
-    if (tool?.outputSchema === undefined)
-      throw new Error(`missing ${name} output schema`);
-    const schema = z.record(z.string(), z.unknown()).parse(tool.outputSchema);
+    if (tool === undefined) throw new Error(`missing ${name} output schema`);
+    const schema = canonicalOutputSchema(tool.name);
     const validate = new Ajv2020({
       strict: false,
       validateFormats: false,
@@ -414,7 +428,7 @@ it.skipIf(process.platform !== "win32")(
   },
 );
 
-it("opens an explicit HuC6280 memory snapshot and retains its independent load identity", async () => {
+it("opens an explicit HuC6280 memory snapshot and retains its independent base", async () => {
   const root = await createTestTempDirectory("rea-huc-mcp-base-");
   const path = join(root, "memory.bin");
   await writeFile(path, Buffer.alloc(0xc000));
@@ -425,7 +439,7 @@ it("opens an explicit HuC6280 memory snapshot and retains its independent load i
       path,
       format: "raw-binary",
       architecture: "huc6280",
-      load_address: "0x04000",
+      base_address: "0x04000",
       entry_point: "0x06286",
     },
   });
@@ -434,15 +448,16 @@ it("opens an explicit HuC6280 memory snapshot and retains its independent load i
     result: {
       format: "raw-binary",
       architecture: "huc6280",
-      load_address: "0x4000",
+      base_address: "0x4000",
       entry_point: "0x6286",
     },
   });
   expect(session.activeTarget()).toMatchObject({
-    loadAddress: "0x4000",
-    loadAddressSource: "0x04000",
-    entryPoint: "0x6286",
-    entryPointSource: "0x06286",
+    rawLoad: {
+      baseAddress: "0x4000",
+      entryPoint: "0x6286",
+      entrySource: { kind: "caller" },
+    },
   });
   const status = await client.callTool({
     name: "binary_session",
@@ -450,26 +465,11 @@ it("opens an explicit HuC6280 memory snapshot and retains its independent load i
   });
   expect(status.isError, JSON.stringify(status)).not.toBe(true);
   expect(structured(status)).toMatchObject({
-    result: { load_address: "0x4000", entry_point: "0x6286" },
-  });
-  const reopened = await client.callTool({
-    name: "open_binary",
-    arguments: {
-      path,
-      format: "raw-binary",
-      architecture: "huc6280",
-      load_address: "0x4000",
-      entry_point: "0x6286",
-    },
-  });
-  expect(reopened.isError, JSON.stringify(reopened)).not.toBe(true);
-  expect(session.activeTarget()).toMatchObject({
-    loadAddressSource: "0x4000",
-    entryPointSource: "0x6286",
+    result: { base_address: "0x4000", entry_point: "0x6286" },
   });
 });
 
-it("imports padded raw snapshot coordinates and reuses their existing canonical query binding", async () => {
+it("reuses a snapshot binding when padded and canonical raw coordinates select the same load", async () => {
   const root = await createTestTempDirectory("rea-huc-mcp-snapshot-alias-");
   const path = join(root, "memory.bin");
   const snapshotPath = join(root, "analysis.json");
@@ -480,8 +480,8 @@ it("imports padded raw snapshot coordinates and reuses their existing canonical 
     path,
     format: "raw-binary",
     architecture: "huc6280",
-    load_address: "0x4000",
-    entry_point: "0x6286",
+    base_address: "0x04000",
+    entry_point: "0x06286",
   };
   const opened = await client.callTool({
     name: "open_binary",
@@ -503,12 +503,14 @@ it("imports padded raw snapshot coordinates and reuses their existing canonical 
   expect(snapshot.entries).toHaveLength(1);
   const originalQuery = snapshot.entries[0].query_id;
   const originalProfile = snapshot.binding.analysis_profile.digest;
-  snapshot.target.entry_point = "0x06286";
-  snapshot.target.load_address = "0x04000";
-  await writeFile(snapshotPath, JSON.stringify(snapshot));
   const reopened = await client.callTool({
     name: "open_binary",
-    arguments: { ...selection, snapshot_path: snapshotPath },
+    arguments: {
+      ...selection,
+      base_address: "0x4000",
+      entry_point: "0x6286",
+      snapshot_path: snapshotPath,
+    },
   });
   expect(reopened.isError, JSON.stringify(reopened)).not.toBe(true);
   const replay = await client.callTool(query);

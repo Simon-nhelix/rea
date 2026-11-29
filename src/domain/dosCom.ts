@@ -1,23 +1,4 @@
-import { z } from "zod";
-import { CONSOLE_TARGET_FORMATS } from "./consoleRom.js";
 import { err, ok, type Result } from "./result.js";
-
-/**
- * Explicit executable or console ROM interpretation selected by the caller.
- * GameCube DOL has no magic, so `gamecube-dol` is never auto-detected.
- */
-export const executableFormatHintSchema = z.enum([
-  "dos-com",
-  "raw-binary",
-  ...CONSOLE_TARGET_FORMATS,
-  "gamecube-dol",
-  "esp-flash-image",
-]);
-/**
- * Explicit interpretation for formats with no identifying header, console
- * formats, or, for esp-flash-image, a dump read with caller inputs.
- */
-export type ExecutableFormatHint = z.infer<typeof executableFormatHintSchema>;
 
 /** Validate the single 64 KiB COM segment, excluding its 256-byte PSP prefix. */
 export const validateDosComLength = (length: number): Result<null, string> =>

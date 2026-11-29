@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { byteToHex } from "../kernel/byteToHex.js";
 
 /**
  * Static search for references to addresses inside MIPS code and data files
@@ -401,7 +402,7 @@ export interface RawReference {
 
 const bytesOf = (word: number, littleEndian: boolean): string =>
   (littleEndian ? [0, 8, 16, 24] : [24, 16, 8, 0])
-    .map((shift) => ((word >>> shift) & 0xff).toString(16).padStart(2, "0"))
+    .map((shift) => byteToHex((word >>> shift) & 0xff))
     .join(" ");
 
 interface Effect {

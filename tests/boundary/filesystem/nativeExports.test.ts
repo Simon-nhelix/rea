@@ -1,11 +1,15 @@
 import { createHash } from "node:crypto";
-import { symlink, writeFile } from "node:fs/promises";
+import { symlink, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
-import { createNativeExportsService } from "../../../src/composition/binaryDiagnostics.js";
-import { analysisErrorRemediationAction } from "../../../src/domain/analysisErrorPresentation.js";
+import { scheduler } from "node:timers/promises";
+import { describe, expect, it, vi } from "vitest";
+import { createNativeExportsService } from "../../../src/composition/binaryDiagnostics/nativeExports.js";
+import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
-import { nativeExportsSchema } from "../../../src/domain/native/nativeExports.js";
+import {
+  DEFAULT_NATIVE_EXPORT_ROWS,
+  nativeExportsSchema,
+} from "../../../src/domain/native/nativeExports.js";
 import {
   elfExportImage,
   peExportImage,
@@ -32,7 +36,7 @@ describe("native export stable filesystem boundary", () => {
       const sha256 = createHash("sha256").update(bytes).digest("hex");
       expect(evidence.subject).toMatchObject({
         local_path: path,
-        digest: { sha256 },
+        identity: { sha256 },
       });
       expect(
         nativeExportsSchema.parse(evidence.normalized_result),
@@ -80,21 +84,18 @@ describe("native export stable filesystem boundary", () => {
           expect(result.error).toMatchObject({
             _tag: "AnalysisResourceConstraintError",
             resource: "capacity",
-            reportedLimits: { boundary: "structure", maximum: 16777216 },
-            retryable: false,
-            fixedAllowance: {
-              name: expect.stringContaining(
-                "16777216-byte native export retained-text allowance",
-              ),
-              kind: "bytes",
+            reportedLimits: { boundary: "retained_text", maximum: 16777216 },
+            limit: {
+              control_kind: "parameter",
+              parameter: "max_text_bytes",
+              effective_value: 16777216,
+              unit: "bytes",
             },
           });
-          expect(result.error.message).toContain(
-            "16777216-byte retained-text allowance",
-          );
-          const action = analysisErrorRemediationAction(result.error);
-          expect(action).toContain("fixed byte allowance");
-          expect(action).not.toContain("fixed count");
+          // The text check stops at the first excess, so its need is unknown.
+          expect(
+            "limit" in result.error ? result.error.limit : undefined,
+          ).not.toHaveProperty("required_value");
         }
       }
     } finally {
@@ -131,7 +132,7 @@ describe("native export stable filesystem boundary", () => {
         operation: "inspect_native_exports",
         provider: { id: "rea-native-exports" },
         confidence: "observed",
-        subject: { local_path: path, format, digest: { sha256 } },
+        subject: { local_path: path, identity: { format, sha256 } },
       });
       expect(
         nativeExportsSchema.parse(evidence.normalized_result),
@@ -143,6 +144,54 @@ describe("native export stable filesystem boundary", () => {
     }
     await service.close();
   });
+});
+
+it("observes cancellation during a bounded ELF export inventory", async () => {
+  const root = await createTestTempDirectory("rea-native-export-cancel-");
+  const path = join(root, "libfixture.so");
+  const bytes = elfExportImage({
+    symbols: Array.from({ length: 1025 }, () => ({ name: "exported" })),
+  });
+  await writeFile(path, bytes);
+  const service = createNativeExportsService();
+  const controller = new AbortController();
+  const reason = new Error("stop during export rows");
+  const yieldToEventLoop = scheduler.yield.bind(scheduler);
+  const pause = vi
+    .spyOn(scheduler, "yield")
+    .mockImplementationOnce(async () => {
+      await yieldToEventLoop();
+      controller.abort(reason);
+    });
+  try {
+    const result = await service.inspect(
+      { path },
+      { signal: controller.signal },
+    );
+    if (result.ok) throw new Error("Expected cancellation during export rows");
+    expect(result.error).toMatchObject({
+      _tag: "AnalysisCancelledError",
+      operation: "inspect_native_exports",
+      cause: reason,
+      partialObservation: {
+        kind: "file-snapshot-hash",
+        path,
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+        bytes: bytes.length,
+      },
+    });
+    const retry = await service.inspect(
+      { path },
+      { signal: new AbortController().signal },
+    );
+    if (!retry.ok) throw retry.error;
+    expect(retry.value.normalized_result).toMatchObject({
+      coverage: { status: "complete", examined_entries: 1025, exports: 1025 },
+    });
+  } finally {
+    pause.mockRestore();
+    await service.close();
+  }
 });
 
 describe("native export text capacity", () => {
@@ -161,7 +210,7 @@ describe("native export text capacity", () => {
       const report = nativeExportsSchema.parse(evidence.normalized_result);
       expect(evidence.subject).toMatchObject({
         local_path: path,
-        digest: { sha256: createHash("sha256").update(bytes).digest("hex") },
+        identity: { sha256: createHash("sha256").update(bytes).digest("hex") },
       });
       expect(report).toMatchObject({
         exports: [expect.objectContaining({ name: "kept" })],
@@ -276,6 +325,86 @@ describe("native export text capacity", () => {
 });
 
 describe("native export entry allowance", () => {
+  it("names max_structure_bytes when an ELF header table exceeds it", async () => {
+    const root = await createTestTempDirectory("rea-native-export-structure-");
+    const path = join(root, "structure.so");
+    await writeFile(path, elfExportImage({ symbols: [{ name: "exported" }] }));
+    const service = createNativeExportsService();
+    try {
+      const refused = await service.inspect({ path, max_structure_bytes: 64 });
+      if (refused.ok) throw new Error("Expected a max_structure_bytes refusal");
+      expect(projectAnalysisError(refused.error)).toMatchObject({
+        code: "resource_constraint",
+        details: {
+          limit: {
+            control_kind: "parameter",
+            parameter: "max_structure_bytes",
+            effective_value: 64,
+          },
+          refusal: {
+            kind: "adjustable_budget",
+            control: "max_structure_bytes",
+          },
+        },
+      });
+      const admitted = await service.inspect({
+        path,
+        max_structure_bytes: 65536,
+      });
+      if (!admitted.ok) throw admitted.error;
+    } finally {
+      await service.close();
+    }
+  });
+
+  it.each([false, true])(
+    "reports whether an oversized ELF dynamic symbol table is file-backed (%s)",
+    async (stored) => {
+      const bytes = elfExportImage({ symbols: [{ name: "exported" }] });
+      const symbolSection = Number(bytes.readBigUInt64LE(40)) + 64;
+      const size = (DEFAULT_NATIVE_EXPORT_ROWS + 1) * 24;
+      bytes.writeBigUInt64LE(BigInt(bytes.length), symbolSection + 24);
+      bytes.writeBigUInt64LE(BigInt(size), symbolSection + 32);
+      const root = await createTestTempDirectory("rea-native-export-dynsym-");
+      const path = join(root, "rows.so");
+      await writeFile(path, bytes);
+      if (stored) await truncate(path, bytes.length + size);
+      const service = createNativeExportsService();
+      try {
+        const result = await service.inspect({ path });
+        if (result.ok) throw new Error("Expected a symbol-table refusal");
+        const projected = projectAnalysisError(result.error);
+        if (stored)
+          expect(projected).toMatchObject({
+            code: "resource_constraint",
+            details: {
+              reported_limits: {
+                boundary: "rows",
+                maximum: DEFAULT_NATIVE_EXPORT_ROWS,
+              },
+              limit: {
+                parameter: "max_entries",
+                required_value: DEFAULT_NATIVE_EXPORT_ROWS + 1,
+              },
+            },
+          });
+        else
+          expect(projected).toMatchObject({
+            code: "unsupported_target",
+            category: "unsupported_target",
+            details: {
+              path,
+              reason: expect.stringContaining(
+                "ELF dynamic symbols range is outside the file",
+              ),
+            },
+          });
+      } finally {
+        await service.close();
+      }
+    },
+  );
+
   it.each([
     ["stored", () => peStoredExportTableImage(0x40001)],
     [
@@ -284,7 +413,7 @@ describe("native export entry allowance", () => {
     ],
   ])(
     "keeps count recovery for a %s export table above the entry allowance",
-    async (_case, image) => {
+    async (caseName, image) => {
       const root = await createTestTempDirectory("rea-native-export-rows-");
       const path = join(root, "rows.dll");
       await writeFile(path, image());
@@ -295,18 +424,32 @@ describe("native export entry allowance", () => {
         expect(result.error).toMatchObject({
           _tag: "AnalysisResourceConstraintError",
           resource: "capacity",
-          reportedLimits: { boundary: "structure", maximum: 262144 },
+          reportedLimits: {
+            boundary: "rows",
+            maximum: DEFAULT_NATIVE_EXPORT_ROWS,
+          },
           retryable: false,
-          fixedAllowance: {
-            name: expect.stringContaining(
-              "262144-entry native export inventory allowance",
-            ),
-            kind: "count",
+          limit: {
+            control_kind: "parameter",
+            parameter: "max_entries",
+            effective_value: DEFAULT_NATIVE_EXPORT_ROWS,
+            default_value: DEFAULT_NATIVE_EXPORT_ROWS,
+            required_value: 0x40001,
+            applies_at: "next_call",
           },
         });
-        const action = analysisErrorRemediationAction(result.error);
-        expect(action).toContain("fixed count");
-        expect(action).not.toContain("fixed byte allowance");
+        const raised = await service.inspect({ path, max_entries: 0x40001 });
+        if (caseName === "stored") {
+          if (!raised.ok) throw raised.error;
+          expect(raised.value.normalized_result).toMatchObject({
+            format: "pe",
+            exports: expect.any(Array),
+          });
+        } else {
+          expect(raised.ok).toBe(false);
+          if (raised.ok) throw new Error("Expected truncated export failure");
+          expect(raised.error._tag).toBe("AnalysisTargetFailureError");
+        }
       } finally {
         await service.close();
       }
@@ -347,35 +490,23 @@ describe("native export encoding and failures", () => {
         },
       ],
     });
-    const olderRows = JSON.parse(
+    const withoutEncoding = JSON.parse(
       JSON.stringify(result.value.normalized_result),
     ) as { exports: Record<string, unknown>[] };
-    for (const row of olderRows.exports) {
+    for (const row of withoutEncoding.exports) {
       delete row.name_bytes_base64;
       delete row.name_utf8_decodable;
-      const version = row.version;
-      if (version !== null && typeof version === "object") {
-        Reflect.deleteProperty(version, "name_bytes_base64");
-        Reflect.deleteProperty(version, "name_utf8_decodable");
-      }
     }
-    expect(nativeExportsSchema.parse(olderRows)).toMatchObject({
-      exports: [
-        {
-          name: "café",
-          name_bytes_base64: null,
-          name_utf8_decodable: null,
-          version: {
-            index: 2,
-            name: "libcafé.so",
-            name_bytes_base64: null,
-            name_utf8_decodable: null,
-            hidden: false,
-          },
-        },
-        { name: "ÿ", name_bytes_base64: null, name_utf8_decodable: null },
-      ],
-    });
+    expect(
+      nativeExportsSchema
+        .safeParse(withoutEncoding)
+        .error?.issues.map(({ path }) => path.join(".")),
+    ).toEqual(
+      expect.arrayContaining([
+        "exports.0.name_bytes_base64",
+        "exports.0.name_utf8_decodable",
+      ]),
+    );
     await service.close();
   });
 
@@ -406,7 +537,6 @@ describe("native export encoding and failures", () => {
 
     for (const [candidate, reason] of [
       [alias, "invalid_format"],
-      [malformed, "invalid_format"],
       [join(root, "missing.dll"), "invalid_value"],
     ] as const)
       expect(await failure({ path: candidate })).toMatchObject({
@@ -414,9 +544,15 @@ describe("native export encoding and failures", () => {
         operation: "inspect_native_exports",
         issues: [{ path: ["path"], reason }],
       });
+    // Malformed bytes are a target refusal, not a request-field error.
+    expect(await failure({ path: malformed })).toMatchObject({
+      _tag: "AnalysisTargetFailureError",
+      operation: "inspect_native_exports",
+      path: malformed,
+    });
     expect(await failure({ path: macho })).toMatchObject({
-      _tag: "AnalysisUnsupportedTargetError",
-      reason: expect.stringContaining("inspect_macho"),
+      _tag: "AnalysisTargetFailureError",
+      failure: { detail: expect.stringContaining("inspect_macho") },
     });
     expect(await failure({ path, max_file_bytes: 64 })).toMatchObject({
       _tag: "AnalysisResourceConstraintError",

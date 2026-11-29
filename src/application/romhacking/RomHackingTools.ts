@@ -4,7 +4,7 @@ import { z } from "zod";
 import type {
   AnalysisOperation,
   AnalysisOperationPort,
-} from "../AnalysisProvider.js";
+} from "../../ports/AnalysisProvider.js";
 import type { EnhancedResult } from "../EnhancedToolTypes.js";
 import {
   AnalysisInputError,
@@ -268,7 +268,7 @@ const loadLocalRomContext = async (
   }
   return {
     romBytes,
-    ...localFileMapping(romBytes.length, BigInt(target.loadAddress)),
+    ...localFileMapping(romBytes.length, BigInt(target.rawLoad.baseAddress)),
   };
 };
 

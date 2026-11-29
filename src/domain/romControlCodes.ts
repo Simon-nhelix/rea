@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { err, ok, type Result } from "./result.js";
+import { byteToHex } from "../kernel/byteToHex.js";
 
 /**
  * In-string control codes. Console dialogue is rarely plain text: a line in
@@ -119,7 +120,7 @@ export const parseRomControlCodes = (
   for (const entry of declared) {
     const parsed = parseHexBytes(entry.hex);
     if (!parsed.ok) return parsed;
-    const key = Array.from(parsed.value, (b) => b.toString(16).padStart(2, "0"))
+    const key = Array.from(parsed.value, (b) => byteToHex(b))
       .join("")
       .toLowerCase();
     const prior = seen.get(key);
@@ -271,9 +272,7 @@ export const segmentRomTextByControlCodes = (
       offset: pos,
       length: code.bytes.length + argumentLength,
       code,
-      argumentsHex: Array.from(argumentBytes, (b) =>
-        b.toString(16).padStart(2, "0"),
-      ).join(""),
+      argumentsHex: Array.from(argumentBytes, (b) => byteToHex(b)).join(""),
       argumentsTruncated: argumentLength < code.argumentBytes,
     });
     pos = argumentStart + argumentLength;

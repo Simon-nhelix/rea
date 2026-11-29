@@ -70,22 +70,27 @@ const pollPolicy = (deadlineMs: number) => {
 };
 
 const TEST_PROJECTS = [...SOURCE_TEST_PROJECTS, ...BUILT_TEST_PROJECTS];
+// Source projects that share a module graph still run in forked workers.
+// Thread workers share one process, so the source lane's workers once grew
+// one 3.8 GiB process; Linux CI then refused to fork test subprocesses from it
+// (`spawnSync ... ENOMEM`). A forked worker keeps its own heap and main-thread
+// stack, so the largest process stays near one worker's size.
 const PROJECT_POLICIES = {
   domain: {
-    pool: "threads" as const,
+    pool: "forks" as const,
     maxWorkers: MAX_TEST_WORKERS,
     // Domain and contract modules are pure and own no process-global state, so
     // per-file module isolation adds startup cost without protecting a seam.
   },
   services: {
-    pool: "threads" as const,
+    pool: "forks" as const,
     maxWorkers: MAX_TEST_WORKERS,
     // Service tests use recording ports and own no process-global state. Share
     // their module graph so file startup does not dominate the lane.
   },
   adapters: { pool: "forks" as const, maxWorkers: MAX_TEST_WORKERS },
   composition: {
-    pool: "threads" as const,
+    pool: "forks" as const,
     maxWorkers: MAX_TEST_WORKERS,
     // Composition tests use provider-neutral sessions and test-scoped cleanup;
     // sharing their immutable module graph avoids per-file startup work.
@@ -103,7 +108,7 @@ const PROJECT_POLICIES = {
   },
   "process-boundary": {
     pool: "forks" as const,
-    maxWorkers: MAX_TEST_WORKERS,
+    maxWorkers: 1,
     // Process-tree observations share host sampling resources; keep this small
     // lane serial while the independent projects run together.
     fileParallelism: false,
@@ -118,12 +123,12 @@ const PROJECT_POLICIES = {
   acceptance: { pool: "forks" as const, maxWorkers: MAX_TEST_WORKERS },
   "process-global": { pool: "forks" as const, maxWorkers: MAX_TEST_WORKERS },
   conformance: {
-    pool: "threads" as const,
+    pool: "forks" as const,
     maxWorkers: MAX_TEST_WORKERS,
     // Contract cases use recording providers and own no process-global state.
   },
   evaluation: {
-    pool: "threads" as const,
+    pool: "forks" as const,
     maxWorkers: MAX_TEST_WORKERS,
     // Evaluator tests inspect deterministic inputs without mutating shared state.
   },
@@ -170,7 +175,16 @@ const projects = TEST_PROJECTS.map((project) => {
 
 export default defineConfig({
   test: {
-    env: { TMPDIR: CANONICAL_TEMPORARY_DIRECTORY },
+    env: {
+      TMPDIR: CANONICAL_TEMPORARY_DIRECTORY,
+      // Tests read analysis facts, so a CLI or server they spawn delivers
+      // complete Evidence, as the in-process harness default does. Delivery
+      // tests set their own budget; this is the largest accepted seed.
+      REA_AGENT_RESULT_BUDGET_BYTES: String(10 * 1024 * 1024),
+      // Nothing a test runs writes to the user's retained-Evidence cache;
+      // retention tests select a temporary cache and their own size.
+      REA_CLI_RETAINED_EVIDENCE_BYTES: "0",
+    },
     maxWorkers: MAX_TEST_WORKERS,
     projects,
     ...(process.env.REA_CI_TEST_HISTORY

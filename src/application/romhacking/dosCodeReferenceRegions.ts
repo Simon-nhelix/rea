@@ -117,7 +117,7 @@ const realModeRegions = (
       : undefined;
   if (format === undefined)
     return err(
-      `${path} has no MZ header and is not a .com file; give its load address as files[].load_address (CLI: --file ${path}:0x10000).`,
+      `${path} has no MZ header and is not a .com file; give its load address as files[].load_address.`,
     );
   const parsed = parseDosRealModeImage(format, Buffer.from(bytes));
   if (!parsed.ok) return err(`${path}: ${parsed.error}`);

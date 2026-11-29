@@ -3,25 +3,36 @@ import { z } from "zod";
 import {
   BINARY_ARCHITECTURES,
   CONSOLE_ONLY_ARCHITECTURES,
-  ELF_METADATA_ARCHITECTURES,
+  HEADER_ARCHITECTURE_EXCLUSIONS,
+  RAW_ONLY_ARCHITECTURES,
 } from "./binaryTargetTypes.js";
-import { CONSOLE_TARGET_FORMATS } from "./consoleRom.js";
 import { digestSchema } from "./digests.js";
+import { localPathStringSchema } from "./localPath.js";
 import {
   binaryArchitectureSchema,
+  rawBinaryBaseAddressSchema,
   rawBinaryEntryPointSchema,
-  rawBinaryLoadAddressSchema,
+  rawBinaryVectorTableAddressSchema,
 } from "./rawBinary.js";
-import { ZIP_PACKAGE_FORMATS } from "./zipPackageFormat.js";
+import { architectureVariantSchema } from "./architectureVariant.js";
+import {
+  CONSOLE_TARGET_FORMATS,
+  targetFormatsOfKind,
+} from "./targetFormats.js";
 
 const architectureSchema = z.enum(BINARY_ARCHITECTURES);
-const headerArchitectureSchema = architectureSchema.exclude([
-  ...ELF_METADATA_ARCHITECTURES,
-  ...CONSOLE_ONLY_ARCHITECTURES,
-  "hexagon",
-  "arm64_32",
-]);
-const identity = { path: z.string(), sha256: digestSchema };
+const headerArchitectureSchema = architectureSchema.exclude(
+  HEADER_ARCHITECTURE_EXCLUSIONS,
+);
+const identity = {
+  path: z.string(),
+  sha256: digestSchema,
+  caller_input_path: localPathStringSchema
+    .exactOptional()
+    .describe(
+      "Verbatim selected path when it differs from the inspected file path.",
+    ),
+};
 const executable = { ...identity, kind: z.literal("executable") };
 
 /** Live target classifications; historical Evidence and snapshots retain their own admission. */
@@ -30,6 +41,7 @@ export const liveBinaryTargetSummaryVariants = [
     ...executable,
     format: z.literal("elf"),
     architecture: architectureSchema.exclude([
+      ...RAW_ONLY_ARCHITECTURES,
       ...CONSOLE_ONLY_ARCHITECTURES,
       "arm64_32",
     ]),
@@ -48,14 +60,20 @@ export const liveBinaryTargetSummaryVariants = [
     ...executable,
     format: z.literal("raw-binary"),
     architecture: binaryArchitectureSchema,
-    load_address: rawBinaryLoadAddressSchema
+    entry_point: rawBinaryEntryPointSchema.describe(
+      "Canonical code entry where execution is seeded. Raw file offset 0 is also mapped here unless base_address is present.",
+    ),
+    base_address: rawBinaryBaseAddressSchema
       .exactOptional()
       .describe(
-        "Canonical file-offset-zero mapping address; omission means entry_point.",
+        "Canonical address of raw file offset 0. Present when the load names a separate base or an architecture_variant.",
       ),
-    entry_point: rawBinaryEntryPointSchema.describe(
-      "Canonical caller-selected code entry address. File offset 0 maps at load_address, or here when omitted.",
-    ),
+    architecture_variant: architectureVariantSchema.exactOptional(),
+    vector_table_address: rawBinaryVectorTableAddressSchema
+      .exactOptional()
+      .describe(
+        "Canonical address of the vector table whose Reset word gave entry_point. Present only when entry_point was omitted.",
+      ),
   }),
   z.object({
     ...executable,
@@ -82,24 +100,11 @@ export const liveBinaryTargetSummaryVariants = [
   z.object({
     ...identity,
     kind: z.literal("archive"),
-    format: z.enum([
-      ...ZIP_PACKAGE_FORMATS,
-      "asar",
-      "ines",
-      "godot-pck",
-      "unityfs",
-      "wxapkg",
-      "uimage",
-      "dmg",
-      "pkg",
-      "intel-hex",
-      "srec",
-      "esp-image",
-      "uf2",
-      "dfuse",
-      "fit",
-      "ntfs-mft",
-    ]),
+    format: z.enum(
+      targetFormatsOfKind("archive").filter(
+        (format) => format !== "esp-flash-image",
+      ),
+    ),
     architecture: z.null(),
   }),
   z.object({
@@ -129,7 +134,7 @@ export const liveBinaryTargetSummaryVariants = [
   z.object({
     ...identity,
     kind: z.literal("artifact"),
-    format: z.enum(["plist", "javascript", "source-map"]),
+    format: z.enum(targetFormatsOfKind("artifact")),
     architecture: z.null(),
   }),
 ] as const;

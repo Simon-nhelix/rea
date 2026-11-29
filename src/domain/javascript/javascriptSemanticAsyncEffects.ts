@@ -1,4 +1,5 @@
 import * as t from "@babel/types";
+import { knownCoverage } from "../coverageAccumulator.js";
 
 import type {
   JavaScriptSemanticCallable,
@@ -19,12 +20,12 @@ import {
 } from "./javascriptSemanticState.js";
 import { semanticBindingAtRead } from "./javascriptSemanticMutationInitializers.js";
 import { traverseJavaScriptValueAst } from "./javascriptSemanticTraversal.js";
-import { isUnmodifiedGlobalReference } from "./javascriptSemanticGlobalReference.js";
-import { createGlobalReferenceReader } from "./javascriptSemanticAmbientWrites.js";
 import {
-  semanticOpaqueGlobalMayHaveChanged,
-  semanticOpaqueNameMayHaveChanged,
-} from "./javascriptSemanticOpaqueEffects.js";
+  isIntrinsicGlobalReference,
+  isUnmodifiedGlobalReference,
+} from "./javascriptSemanticGlobalReference.js";
+import { opaqueCodeMayChangeGlobalRead } from "./javascriptSemanticEffectLog.js";
+import { createGlobalReferenceReader } from "./javascriptSemanticAmbientWrites.js";
 import { range } from "./javascriptStaticAnalysisHelpers.js";
 import {
   builtinDataEffectIdentity,
@@ -242,9 +243,7 @@ const collectEvent = (
     resolution:
       eventName === null
         ? "unresolved"
-        : emitter.complete
-          ? "complete"
-          : "partial",
+        : knownCoverage(emitter.complete, "emitter binding resolution partial"),
   });
 };
 
@@ -378,8 +377,7 @@ const schedulesWithNonFunctionCallback = (
   if (
     t.isIdentifier(value) &&
     ["undefined", "NaN", "Infinity"].includes(value.name) &&
-    isUnmodifiedGlobalReference(value, state, value.name) &&
-    !semanticOpaqueNameMayHaveChanged(value, state)
+    isIntrinsicGlobalReference(value, state, value.name)
   )
     return true;
   // A class passes Node's own typeof check; invoking it is a separate failure,
@@ -416,8 +414,7 @@ const schedulesWithInvalidDelay = (
     t.isIdentifier(value.callee) &&
     delayConstructors.get(value.callee.name)?.(value.callee).status ===
       "unmodified" &&
-    !semanticOpaqueNameMayHaveChanged(value.callee, state) &&
-    !semanticOpaqueGlobalMayHaveChanged(value.callee, state)
+    !opaqueCodeMayChangeGlobalRead(value.callee, state, value.callee.name)
   );
 };
 
@@ -542,17 +539,18 @@ const resolveTimers = (
       delayMilliseconds: timerDelay(candidate),
       resolution:
         candidate.kind === "schedule"
-          ? "complete"
-          : linked.length === 1 &&
-              candidate.handleRead?.complete &&
-              !incompleteOrigins &&
-              !linked[0]?.projectedResultBindings.some(
-                ({ bindingId }) => bindingId === candidate.handleBindingId,
-              )
-            ? "complete"
-            : linked.length > 0
-              ? "partial"
-              : "unresolved",
+          ? knownCoverage(true)
+          : linked.length === 0
+            ? "unresolved"
+            : knownCoverage(
+                linked.length === 1 &&
+                  Boolean(candidate.handleRead?.complete) &&
+                  !incompleteOrigins &&
+                  !linked[0]?.projectedResultBindings.some(
+                    ({ bindingId }) => bindingId === candidate.handleBindingId,
+                  ),
+                "timer handle cancellation resolution partial",
+              ),
     };
   });
 };

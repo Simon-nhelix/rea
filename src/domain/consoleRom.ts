@@ -1,4 +1,5 @@
 import { err, ok, type Result } from "./result.js";
+import { CONSOLE_TARGET_FORMATS } from "./targetFormats.js";
 import {
   dosLinearFixupPatch,
   dosLinearMappedRuns,
@@ -11,29 +12,7 @@ import {
   type RawBinaryAdmissionRejection,
 } from "./rawBinary.js";
 
-/** Supported video-game console executable and ROM target formats. */
-export const CONSOLE_TARGET_FORMATS = [
-  "gba",
-  "psx-exe",
-  "ps2-elf",
-  "psp",
-  "ps3",
-  "xbox",
-  "dc-bin",
-  "saturn",
-  "nds",
-  "md",
-  "pce",
-  "gc-dol",
-  "snes",
-  "nes",
-  "gb",
-  "wsc",
-  "n64",
-  "ngp",
-  "dos-le",
-] as const;
-
+/** Supported console ROM and executable target formats. */
 export type ConsoleTargetFormat = (typeof CONSOLE_TARGET_FORMATS)[number];
 
 export const isConsoleTargetFormat = (
@@ -338,7 +317,7 @@ export const detectConsoleFormatFromHeader = (
       arm9Ram >= 0x02000000 &&
       arm9Ram < 0x02400000
     ) {
-      return "nds";
+      return "nds-arm9";
     }
   }
 
@@ -408,7 +387,7 @@ export const detectConsoleFormatFromHeader = (
 
   // 15. Nintendo DS (.nds)
   if (lowerPath.endsWith(".nds")) {
-    return "nds";
+    return "nds-arm9";
   }
 
   // 16. Sega Mega Drive / Genesis (.gen / .smd)
@@ -552,7 +531,7 @@ export const admitConsoleTarget = (input: {
       return admitDcBin(fileBytes, explicitEntry);
     case "saturn":
       return admitSaturn(headerBytes, fileBytes, explicitEntry);
-    case "nds":
+    case "nds-arm9":
       return admitNds(headerBytes, fileBytes, explicitEntry);
     case "md":
       return admitMd(headerBytes, fileBytes, explicitEntry);
@@ -1892,7 +1871,7 @@ const admitNds = (
       : loadBase);
 
   return ok({
-    format: "nds",
+    format: "nds-arm9",
     architecture: "arm",
     ghidraLanguageId: "ARM:LE:32:v5t",
     compilerSpecId: "default",

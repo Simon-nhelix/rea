@@ -1,19 +1,7 @@
-import { z } from "incur";
-import { localPathStringSchema } from "../domain/localPath.js";
+import { z } from "zod";
 
-import {
-  executableFormatHintSchema,
-  type ExecutableFormatHint,
-} from "../domain/dosCom.js";
-import type { BinaryArchitecture } from "../domain/binaryTargetTypes.js";
-import {
-  binaryArchitectureSchema,
-  rawBinaryEntryPointSchema,
-  rawBinaryLoadAddressSchema,
-} from "../domain/rawBinary.js";
-import { analysisProviderSelectorSchema } from "../domain/providerSelection.js";
-import type { AnalysisProviderSelector } from "../domain/providerSelection.js";
-import type { Logger } from "pino";
+import { declaredTokenPattern } from "../domain/schemaConstraints.js";
+import { decimalTokenPattern } from "./decimalTokenPattern.js";
 
 /** Decimal integer argv text. Leading zeros stay decimal; `0x` and exponent spellings do not. */
 const DECIMAL_INTEGER_TOKEN = /^[0-9]+$/u;
@@ -26,9 +14,10 @@ type DecimalWrapper =
     };
 
 const decimalToken = (domain: z.ZodNumber) =>
-  z
-    .string()
-    .regex(DECIMAL_INTEGER_TOKEN, "Expected a decimal integer")
+  declaredTokenPattern(
+    z.string().regex(DECIMAL_INTEGER_TOKEN, "Expected a decimal integer"),
+    new RegExp(decimalTokenPattern(domain), "u"),
+  )
     .pipe(z.coerce.number<string>())
     .pipe(domain);
 
@@ -36,7 +25,7 @@ const unwrapSchema = (field: { unwrap: () => unknown }): z.ZodType =>
   field.unwrap() as z.ZodType;
 
 /**
- * Incur advertises Zod's output view. Publish the input view so an argv token
+ * Command schemas advertise Zod's output view. Publish the input view so an argv token
  * grammar that transforms text survives `--schema` and other SDK conversions.
  */
 export const publishArgvInput = <Field extends z.ZodType>(
@@ -158,84 +147,3 @@ export const cliDecimalShape = <Shape extends Record<string, z.ZodType>>(
       numericStack(field) === undefined ? field : cliDecimalField(field),
     ]),
   ) as Shape;
-
-export const providerSelectionOption = analysisProviderSelectorSchema
-  .optional()
-  .describe(
-    "Bind deep analysis to a provider ID or use deterministic auto selection",
-  );
-
-/** Optional path to the local analysis snapshot loaded or updated by a command. */
-export const snapshotSelectionOption = localPathStringSchema
-  .optional()
-  .describe("Load and update a local analysis snapshot");
-
-/**
- * Explicit interpretation for headerless native executable formats. Flash
- * dumps take their offsets on the artifact commands instead.
- */
-const formatSelectionOption = executableFormatHintSchema
-  .exclude(["esp-flash-image"])
-  .optional()
-  .describe(
-    "Explicit format selection, including dos-com, raw-binary, console formats, and gamecube-dol (never auto-detected); omission preserves format detection",
-  );
-
-export const architectureSelectionOption = binaryArchitectureSchema
-  .optional()
-  .describe(
-    "Caller-supplied CPU family; required with --target-format raw-binary, must be omitted with gamecube-dol",
-  );
-
-export const entryPointSelectionOption = rawBinaryEntryPointSchema
-  .optional()
-  .describe(
-    "Caller-supplied code entry address (0xhex); required with --target-format raw-binary, optional with console formats and gamecube-dol",
-  );
-
-export const loadAddressSelectionOption = rawBinaryLoadAddressSchema
-  .optional()
-  .describe(
-    "Address mapped to file offset 0; defaults to --entry-point; raw-binary only",
-  );
-
-/** Shared CLI flags that bind a native target interpretation. */
-export const nativeOpenOptionFields = {
-  "target-format": formatSelectionOption,
-  architecture: architectureSelectionOption,
-  "entry-point": entryPointSelectionOption,
-  "load-address": loadAddressSelectionOption,
-  provider: providerSelectionOption,
-};
-
-/** Native CLI flags consumed when opening a target for one-shot analysis. */
-export interface NativeOpenCliFlags {
-  readonly snapshot?: string | undefined;
-  readonly provider?: AnalysisProviderSelector | undefined;
-  readonly "target-format"?: ExecutableFormatHint | undefined;
-  readonly architecture?: BinaryArchitecture | undefined;
-  readonly "entry-point"?: string | undefined;
-  readonly "load-address"?: string | undefined;
-}
-
-/** Map native CLI flags onto the shared one-shot analysis options. */
-export const directAnalysisOptionsFromCli = (
-  logger: Logger,
-  options: NativeOpenCliFlags,
-) => ({
-  logger,
-  snapshotPath: options.snapshot,
-  ...(options["target-format"] === undefined
-    ? {}
-    : { formatHint: options["target-format"] }),
-  ...(options.architecture === undefined
-    ? {}
-    : { architecture: options.architecture }),
-  ...(options["entry-point"] === undefined
-    ? {}
-    : { entryPoint: options["entry-point"] }),
-  ...(options["load-address"] === undefined
-    ? {}
-    : { loadAddress: options["load-address"] }),
-  ...(options.provider === undefined ? {} : { providerId: options.provider }),
-});

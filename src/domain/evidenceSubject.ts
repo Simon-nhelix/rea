@@ -3,39 +3,29 @@ import { z } from "zod";
 import {
   BINARY_ARCHITECTURES,
   CONSOLE_ONLY_ARCHITECTURES,
+  RAW_ONLY_ARCHITECTURES,
 } from "./binaryTargetTypes.js";
-import { CONSOLE_TARGET_FORMATS } from "./consoleRom.js";
+
+import {
+  BINARY_TARGET_FORMAT_KINDS,
+  CONSOLE_TARGET_FORMATS,
+  BINARY_TARGET_FORMATS,
+  targetFormatsOfKind,
+} from "./targetFormats.js";
+
+// Keep the historical catalog order. Artifact targets, universal Mach-O and
+// Evidence-only values interrupt the resolved-target list at these positions.
+const nonArtifactTargetFormats = BINARY_TARGET_FORMATS.filter(
+  (format) =>
+    format !== "mach-o-universal" &&
+    BINARY_TARGET_FORMAT_KINDS[format] !== "artifact",
+);
+const trailingArchiveIndex = nonArtifactTargetFormats.indexOf("intel-hex");
 
 export const evidenceSubjectFormatSchema = z.enum([
   "hopper",
-  "analysis-database",
-  "mach-o",
-  "elf",
-  "pe",
-  "dos-mz",
-  "dos-com",
-  "raw-binary",
-  ...CONSOLE_TARGET_FORMATS,
-  "gamecube-dol",
-  "zip",
-  "ipa",
-  "apk",
-  "msix",
-  "appx",
-  "hap",
-  "hsp",
-  "app-pack",
-  "asar",
-  "ines",
-  "godot-pck",
-  "unityfs",
-  "wxapkg",
-  "uimage",
-  "dmg",
-  "pkg",
-  "plist",
-  "javascript",
-  "source-map",
+  ...nonArtifactTargetFormats.slice(0, trailingArchiveIndex),
+  ...targetFormatsOfKind("artifact"),
   "directory",
   "file",
   "unknown",
@@ -47,14 +37,7 @@ export const evidenceSubjectFormatSchema = z.enum([
   "dotnet-bundle",
   "bun-standalone",
   "deno-standalone",
-  "intel-hex",
-  "srec",
-  "esp-image",
-  "uf2",
-  "dfuse",
-  "esp-flash-image",
-  "fit",
-  "ntfs-mft",
+  ...nonArtifactTargetFormats.slice(trailingArchiveIndex),
 ]);
 
 /** Format-owned architecture declarations shared by Evidence and persisted executions. */
@@ -66,7 +49,7 @@ const detectedEvidenceSubjectDeclaration = {
   ]),
   architecture: z
     .enum(BINARY_ARCHITECTURES)
-    .exclude([...CONSOLE_ONLY_ARCHITECTURES])
+    .exclude([...RAW_ONLY_ARCHITECTURES, ...CONSOLE_ONLY_ARCHITECTURES])
     .nullable(),
 };
 

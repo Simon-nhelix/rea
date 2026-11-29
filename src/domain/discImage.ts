@@ -531,14 +531,3 @@ export const detectRawSectorLayout = (
     otherDataTracks: [],
   };
 };
-
-export {
-  parseIso9660FileSystem,
-  parsePlayStationSystemCnf,
-  parseSegaIpBin,
-  resolveDiscLocations,
-  type DiscResolvedLocation,
-  type Iso9660FileSystem,
-  type PlayStationSystemCnf,
-  type SegaIpBin,
-} from "./iso9660.js";

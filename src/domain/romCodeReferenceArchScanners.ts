@@ -6,6 +6,7 @@ import type {
   ScanRegion,
   ScanTarget,
 } from "./romCodeReferences.js";
+import { byteToHex } from "../kernel/byteToHex.js";
 
 interface Target {
   readonly start: number;
@@ -29,7 +30,7 @@ export const formatBytes = (
 ): string => {
   const parts: string[] = [];
   for (let i = 0; i < length && offset + i < bytes.length; i++) {
-    parts.push((bytes[offset + i] ?? 0).toString(16).padStart(2, "0"));
+    parts.push(byteToHex(bytes[offset + i] ?? 0));
   }
   return parts.join(" ");
 };
@@ -44,7 +45,7 @@ export const callerSignatureAt = (
   const end = Math.min(regionOffset + regionLength, fileOffset + 16);
   const hexParts: string[] = [];
   for (let i = start; i < end && i < bytes.length; i++) {
-    hexParts.push((bytes[i] ?? 0).toString(16).padStart(2, "0"));
+    hexParts.push(byteToHex(bytes[i] ?? 0));
   }
   return hexParts.join("");
 };

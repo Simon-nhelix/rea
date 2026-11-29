@@ -1,13 +1,13 @@
-import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
-import type { ExecutionOptions } from "../AnalysisProvider.js";
+import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
-  AnalysisCancelledError,
   AnalysisInputError,
+  cancelledBy,
 } from "../../domain/analysisErrorCore.js";
 import { createEvidence, type Evidence } from "../../domain/evidence.js";
+import { unknownTarget } from "../../domain/targetIdentity.js";
 import { analysisInputErrorFromIssues } from "../../domain/inputIssueProjection.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import { err, ok, type Result } from "../../domain/result.js";
@@ -40,6 +40,7 @@ import {
   locateDosRegions,
   type DosDataSegment,
 } from "./dosCodeReferenceRegions.js";
+import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 const OPERATION = "find_code_references";
 const MAX_FILE_BYTES = 256 * 1024 * 1024;
@@ -317,14 +318,10 @@ const locateRegions = (
   }
   return err(
     new AnalysisInputError(OPERATION, {
-      userMessage: `${path} has no PS-X EXE, ELF32-LE, or MWo3 header; give its load address as files[].load_address (CLI: --file ${path}:0x800D61D8).`,
+      userMessage: `${path} has no PS-X EXE, ELF32-LE, or MWo3 header; give its load address as files[].load_address.`,
     }),
   );
 };
-
-/** Abort state read through a function so narrowing never outlives an await. */
-const isAborted = (signal: AbortSignal | undefined): boolean =>
-  signal?.aborted === true;
 
 interface Tally {
   readonly references: CodeReference[];
@@ -607,7 +604,7 @@ export class CodeReferenceService {
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
     const signal = options?.signal;
-    if (isAborted(signal)) return err(new AnalysisCancelledError(OPERATION));
+    if (signal?.aborted) return err(cancelledBy(OPERATION, signal));
     const parsed = findCodeReferencesInputSchema.safeParse(rawInput);
     if (!parsed.success)
       return err(
@@ -640,7 +637,7 @@ export class CodeReferenceService {
       );
     const regions: LoadedRegion[] = [];
     for (const file of input.files) {
-      if (isAborted(signal)) return err(new AnalysisCancelledError(OPERATION));
+      if (signal?.aborted) return err(cancelledBy(OPERATION, signal));
       const loaded = await this.#load(
         file.path,
         file.load_address,
@@ -686,33 +683,38 @@ export class CodeReferenceService {
     });
     const validated = findCodeReferencesResultSchema.parse(result);
     return ok(
-      createEvidence(undefined, ROM_CODE_REFERENCE_PROVIDER_IDENTITY, {
-        operation: OPERATION,
-        parameters: evidenceParameters(input, kinds),
-        result: validated,
-        confidence: "derived",
-        subjectUnavailableReason: `Evidence covers ${regions.length} region(s) across ${input.files.length} file(s); each region's SHA-256 is in result.files.`,
-        locations: input.files.map((file) => ({
-          kind: "artifact-path" as const,
-          path: file.path,
-        })),
-        limitations: [
-          ...codeReferenceLimitations(input.architecture),
-          ...regions.flatMap((region) => region.notes),
-          ...(gp.source === "auto"
-            ? [
-                `$gp ${formatAddress32(gp.value ?? 0)} was inferred from the lui/addiu pair at ${formatAddress32(gp.address ?? 0)} in ${gp.file ?? ""} and applied to every file with use_gp; pass gp to override.`,
-              ]
-            : []),
-          ...(isMipsCodeReferenceArchitecture(input.architecture) &&
-          input.gp_relative &&
-          gp.value === undefined
-            ? [
-                "No $gp value was given or found, so gp_relative references were skipped.",
-              ]
-            : []),
-        ],
-      }),
+      // One Evidence subject names one file; this scan covers several.
+      createEvidence(
+        unknownTarget("unsupported-subject"),
+        ROM_CODE_REFERENCE_PROVIDER_IDENTITY,
+        {
+          operation: OPERATION,
+          parameters: evidenceParameters(input, kinds),
+          result: validated,
+          confidence: "derived",
+          locations: input.files.map((file) => ({
+            kind: "artifact-path" as const,
+            path: file.path,
+          })),
+          limitations: [
+            `Evidence covers ${regions.length} region(s) across ${input.files.length} file(s); each region's SHA-256 is in result.files.`,
+            ...codeReferenceLimitations(input.architecture),
+            ...regions.flatMap((region) => region.notes),
+            ...(gp.source === "auto"
+              ? [
+                  `$gp ${formatAddress32(gp.value ?? 0)} was inferred from the lui/addiu pair at ${formatAddress32(gp.address ?? 0)} in ${gp.file ?? ""} and applied to every file with use_gp; pass gp to override.`,
+                ]
+              : []),
+            ...(isMipsCodeReferenceArchitecture(input.architecture) &&
+            input.gp_relative &&
+            gp.value === undefined
+              ? [
+                  "No $gp value was given or found, so gp_relative references were skipped.",
+                ]
+              : []),
+          ],
+        },
+      ),
     );
   }
 
@@ -741,7 +743,7 @@ export class CodeReferenceService {
         }),
       );
     }
-    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const sha256 = sha256Hex(bytes);
     if (isX86(architecture))
       return this.#loadDos(path, bytes, sha256, loadAddress, useGp, {
         architecture,

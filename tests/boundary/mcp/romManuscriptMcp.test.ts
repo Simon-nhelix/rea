@@ -27,8 +27,17 @@ mcpTest(
     onTestFinished(async () => {
       await session.close();
     });
+    // Output schemas are omitted from tools/list unless the compact profile is selected.
     const client = await mcp.connect(
-      createServer({ kind: "session", session }),
+      createServer(
+        { kind: "session", session },
+        {
+          environment: {
+            ...process.env,
+            REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
+          },
+        },
+      ),
     );
     const opened = await client.callTool({
       name: "open_binary",
@@ -37,7 +46,7 @@ mcpTest(
         format: "raw-binary",
         architecture: "arm",
         entry_point: "0x08000000",
-        load_address: "0x08000000",
+        base_address: "0x08000000",
       },
     });
     expect(opened.isError).not.toBe(true);

@@ -1,3 +1,7 @@
+import {
+  transportReplyContracts,
+  HopperFixtureLauncher,
+} from "./hopperClient.fixture.js";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { access, rm } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
@@ -7,22 +11,15 @@ import { expect, it, onTestFinished } from "vitest";
 
 import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjection.js";
 import { ok } from "../../../../src/domain/result.js";
+import { ConfigurationError } from "../../../../src/domain/configurationErrors.js";
+import type { BridgeMaxReplyBytes } from "../../../../src/config/bridgeMaxReplyBytes.js";
 import type {
   BridgeLauncher,
   BridgeSession,
 } from "../../../../src/hopper/BridgeLauncher.js";
 import { HopperClient } from "../../../../src/hopper/HopperClient.js";
-import { HopperFixtureLauncher } from "./hopperClient.fixture.js";
 import { waitFor } from "../../../support/testWait.js";
-
-const stop = async (child: ChildProcess): Promise<void> => {
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  const exited = new Promise<void>((resolve) =>
-    child.once("exit", () => resolve()),
-  );
-  child.kill("SIGKILL");
-  await exited;
-};
+import { stopProviderProcessFixture } from "../../../fixtures/providerProcess.js";
 
 // The GUI is a sibling owned by the test, never a descendant owned by REA's helper.
 class ExternalBridgeLauncher implements BridgeLauncher {
@@ -66,17 +63,25 @@ const setup = (
   identity?: "matching" | "wrong-run" | "wrong-token",
   healthMode?: "ready" | "gated",
   shutdownMode?: "acknowledge" | "exit-without-ack",
+  bridgeMaxReplyBytes?: BridgeMaxReplyBytes,
 ) => {
   const launcher = new ExternalBridgeLauncher(
     identity,
     healthMode,
     shutdownMode,
   );
-  const client = new HopperClient({ launcher, startupTimeoutMs: 2_000 });
+  const client = new HopperClient({
+    replyContracts: transportReplyContracts,
+    launcher,
+    startupTimeoutMs: 2_000,
+    ...(bridgeMaxReplyBytes === undefined ? {} : { bridgeMaxReplyBytes }),
+  });
   onTestFinished(async () => {
     await client.close();
     await Promise.all(
-      [...launcher.helpers, ...launcher.fixture.processes].map(stop),
+      [...launcher.helpers, ...launcher.fixture.processes].map(
+        stopProviderProcessFixture,
+      ),
     );
     await Promise.all(
       launcher.sessions.map(({ directory }) =>
@@ -94,6 +99,7 @@ it.each(["missing", "not-listening"] as const)(
     let session: BridgeSession | undefined;
     let helper: ChildProcess | undefined;
     const client = new HopperClient({
+      replyContracts: transportReplyContracts,
       startupTimeoutMs: 2_000,
       launcher: {
         launch(value) {
@@ -115,7 +121,7 @@ it.each(["missing", "not-listening"] as const)(
     onTestFinished(async () => {
       await Promise.all(
         [...(helper === undefined ? [] : [helper]), ...fixture.processes].map(
-          stop,
+          stopProviderProcessFixture,
         ),
       );
       if (session !== undefined)
@@ -186,30 +192,46 @@ it.each(["wrong-run", "wrong-token"] as const)(
   },
 );
 
-it("reconnects for authenticated cleanup after a previously valid bridge transport fails", async () => {
-  const { client, launcher } = setup();
-  const started = await client.start();
-  if (!started.ok) throw started.error;
-  const malformed = await client.callTool("malformed");
-  expect(malformed).toMatchObject({
-    ok: false,
-    error: { _tag: "HopperProtocolError" },
-  });
-  const closed = await client.close();
-  if (!closed.ok) throw closed.error;
-  expect(launcher.fixture.requests.map(({ method }) => method)).toEqual([
-    "health",
-    "malformed",
-    "health",
-    "shutdown_document",
-  ]);
-  await waitFor(() => expect(launcher.fixture.processes[0]?.exitCode).toBe(0));
-  const session = launcher.sessions[0];
-  if (session === undefined) throw new Error("Fixture did not launch");
-  await expect(access(session.directory)).rejects.toMatchObject({
-    code: "ENOENT",
-  });
-});
+it.each([false, true])(
+  "reconnects for authenticated cleanup after a previously valid bridge transport fails (seed refused after start: %s)",
+  async (refuseSeed) => {
+    // Cleanup uses the ceilings admitted at start, so a seed the runtime view
+    // refuses once its override is reset cannot block reauthentication.
+    let seedRefused = false;
+    const { client, launcher } = setup(undefined, undefined, undefined, {
+      get maximumBytes(): number {
+        if (seedRefused)
+          throw new ConfigurationError("invalid reply ceiling seed");
+        return 4 * 1024 * 1024;
+      },
+      source: "runtime",
+    });
+    const started = await client.start();
+    if (!started.ok) throw started.error;
+    const malformed = await client.callTool("malformed");
+    expect(malformed).toMatchObject({
+      ok: false,
+      error: { _tag: "HopperProtocolError" },
+    });
+    seedRefused = refuseSeed;
+    const closed = await client.close();
+    if (!closed.ok) throw closed.error;
+    expect(launcher.fixture.requests.map(({ method }) => method)).toEqual([
+      "health",
+      "malformed",
+      "health",
+      "shutdown_document",
+    ]);
+    await waitFor(() =>
+      expect(launcher.fixture.processes[0]?.exitCode).toBe(0),
+    );
+    const session = launcher.sessions[0];
+    if (session === undefined) throw new Error("Fixture did not launch");
+    await expect(access(session.directory)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  },
+);
 
 it("preserves launcher diagnostics after a health deadline and reauthenticates for cleanup", async () => {
   const { client, launcher } = setup("matching", "gated");

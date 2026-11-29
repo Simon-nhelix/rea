@@ -14,10 +14,11 @@ import {
   type SearchRomStringsInput,
 } from "../../domain/romHacking.js";
 import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
+import { rawLoadAtEntry } from "../../domain/rawBinary.fixture.js";
 import {
   createAnalysisExecution,
   type AnalysisOperationPort,
-} from "../AnalysisProvider.js";
+} from "../../ports/AnalysisProvider.js";
 
 const searchInput = (
   input: Partial<SearchRomStringsInput>,
@@ -332,10 +333,7 @@ const ensureLocalRom = async (): Promise<BinaryTarget> => {
     format: "raw-binary",
     architecture: "arm",
     availableArchitectures: ["arm"],
-    entryPoint: "0x0",
-    entryPointSource: "0x0",
-    loadAddress: "0x0",
-    loadAddressSource: "0x0",
+    rawLoad: rawLoadAtEntry("0x0"),
   };
   return localRomFixture.target;
 };
@@ -749,10 +747,7 @@ describe("RomHackingTools P1 overlay base inference", () => {
         format: "raw-binary",
         architecture: "m68k",
         availableArchitectures: ["m68k"],
-        entryPoint: "0x0",
-        entryPointSource: "0x0",
-        loadAddress: "0x0",
-        loadAddressSource: "0x0",
+        rawLoad: rawLoadAtEntry("0x0"),
       };
       const discovered = await executeDiscoverPointerTables(
         countingAnalysis,
@@ -815,10 +810,7 @@ describe("RomHackingTools P1 orphan strings and search control codes", () => {
         format: "raw-binary",
         architecture: "arm",
         availableArchitectures: ["arm"],
-        entryPoint: "0x0",
-        entryPointSource: "0x0",
-        loadAddress: "0x0",
-        loadAddressSource: "0x0",
+        rawLoad: rawLoadAtEntry("0x0"),
       };
       const scanRes = await executeScanPointerTable(
         countingAnalysis,
