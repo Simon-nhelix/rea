@@ -554,6 +554,19 @@ rea extract-artifact ./game.z64 --json
 See [Nintendo 64 ROMs](../guides/firmware/n64-roms.md) for byte order, the
 cartridge header, the CIC variant, the CRC pair and the fixed 64 MiB ceiling.
 
+Inventory and extract a PC-98, PC-88, X68000 or FM Towns disk image, then
+search a Human68k program from it:
+
+```sh
+rea inspect-artifact ./game.d88 --detail summary --json
+rea extract-artifact ./game.hdi --json
+rea search-rom-strings ./files/GAME.X --target-format x68k-x --encoding sjis --json
+```
+
+See [Japanese PC disk images](../guides/firmware/japanese-pc-disks.md) for the
+containers, FAT volumes, PC-98 partitions, the `pc98-ipl`, `pc88-ipl`, `x68k-x`
+and `pharlap-exp` targets, and the raw `jis` text encoding.
+
 Inventory and extract a Qualcomm MBN boot image or an ELF image with a hash segment:
 
 ```sh

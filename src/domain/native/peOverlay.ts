@@ -74,6 +74,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "ines",
   "nds",
   "mega-drive-rom",
+  "japanese-pc-disk",
   "n64-rom",
   "zip",
   "godot-pck",

@@ -197,7 +197,9 @@ can differ from the original file word even when its source offset is known.
 Static decompilation does not execute the target or emulate BIOS, DOS
 interrupts, device ports, or self-modifying code. PC-98 hardware behavior and
 recovered calling conventions can remain uncertain; provider pseudocode and
-diagnostics are retained for analyst review.
+diagnostics are retained for analyst review. A PC-98 boot sector is not a COM
+image: open it as `pc98-ipl`. See
+[Japanese PC disk images](../guides/firmware/japanese-pc-disks.md#analysis-targets).
 
 For a packed executable, importing the original can analyze its unpacking
 stub. Analyze a separately prepared unpacked copy to inspect the original
@@ -206,8 +208,11 @@ evidence; REA never silently replaces the admitted target. Appended overlays
 are separate from the initialized MZ module. Headerless COM requires the
 [explicit COM interpretation](#headerless-com-images); REA does not guess it
 from the filename or unrecognized bytes. DOS/4GW-style LE/LX programs are
-admitted separately (below); other DOS extender formats (DOS/16M `BW`,
-Phar Lap `P2`/`P3`, NE) remain outside this import boundary.
+admitted separately (below). Flat Phar Lap `P3` level 1 and `MP` programs are
+admitted as `pharlap-exp`, described with the
+[Japanese PC targets](../guides/firmware/japanese-pc-disks.md#analysis-targets).
+Other DOS extender formats (DOS/16M `BW`, Phar Lap `P2`, packed or level 2
+`P3`, NE) remain outside this import boundary.
 
 DOS MZ is available through Ghidra, with no Hopper support claim. Windows Ghidra
 P0 admits DOS MZ read-only: function annotations and naming edits are refused

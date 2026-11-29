@@ -95,7 +95,8 @@ export class DecodedRegionArtifactReader<Image> implements ArtifactReader {
       | "uf2"
       | "dfuse"
       | "bflt"
-      | "mega-drive-rom",
+      | "mega-drive-rom"
+      | "japanese-pc-disk",
     decoding: RegionDecoding<Image>,
     admitted?: StableRegularFileDescriptor,
   ) {

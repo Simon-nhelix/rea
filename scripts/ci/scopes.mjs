@@ -169,6 +169,8 @@ const PATH_SCOPES = {
     "docs/guides/apple/image4-containers.md",
     "src/artifacts/MegaDriveRomArtifactReader*.ts",
     "src/domain/megaDriveRom*.ts",
+    "src/artifacts/JapanesePcDiskArtifactReader*.ts",
+    "src/domain/japanesePcDisk*.ts",
     "src/artifacts/N64RomArtifactReader*.ts",
     "src/domain/n64Rom*.ts",
     "src/hopper/BridgeLauncher.ts",

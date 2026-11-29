@@ -93,6 +93,10 @@ describe("Ghidra MCP capability routing", () => {
                   n64: "r4300",
                   ngp: "tlcs900h",
                   "dos-le": "x86",
+                  "pc98-ipl": "x86",
+                  "pc88-ipl": "z80",
+                  "x68k-x": "68000",
+                  "pharlap-exp": "x86",
                 } as const
               )[format],
               entry_point: "0x8000",

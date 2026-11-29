@@ -42,6 +42,7 @@ export const ROM_TEXT_ENCODINGS = [
   "sjis",
   "cp932",
   "euc-jp",
+  "jis",
   "utf-8",
   "utf8",
   "utf-16le",
@@ -62,6 +63,7 @@ export type CanonicalRomTextEncoding =
   | "sjis"
   | "cp932"
   | "euc-jp"
+  | "jis"
   | "utf-8"
   | "utf-16le"
   | "utf-16be"
@@ -500,6 +502,58 @@ const getEucJpEncodeMap = (): Map<string, Uint8Array> => {
   return map;
 };
 
+/**
+ * Raw JIS X 0208 stores one character as two bytes in 0x21..0x7E: the EUC-JP
+ * code with the high bit of both bytes cleared. Single-byte characters do not
+ * exist in this encoding, so every byte outside a pair is undecodable.
+ */
+const JIS_ROW_CELLS = 94;
+const isJisByte = (byte: number | undefined): byte is number =>
+  byte !== undefined && byte >= 0x21 && byte <= 0x7e;
+
+let cachedJisPairChars: readonly (string | undefined)[] | undefined;
+
+/** The character of a raw JIS pair, or undefined for an unassigned cell. */
+const jisPairChar = (
+  b0: number | undefined,
+  b1: number | undefined,
+): string | undefined => {
+  if (!isJisByte(b0) || !isJisByte(b1)) return undefined;
+  if (cachedJisPairChars === undefined) {
+    const decoder = new TextDecoder("euc-jp", { fatal: true });
+    const chars: (string | undefined)[] = [];
+    for (let row = 0x21; row <= 0x7e; row++) {
+      for (let cell = 0x21; cell <= 0x7e; cell++) {
+        try {
+          chars.push(decoder.decode(Uint8Array.of(row | 0x80, cell | 0x80)));
+        } catch {
+          chars.push(undefined);
+        }
+      }
+    }
+    cachedJisPairChars = chars;
+  }
+  return cachedJisPairChars[(b0 - 0x21) * JIS_ROW_CELLS + (b1 - 0x21)];
+};
+
+/** Decode raw JIS pairs; unpaired bytes and unassigned cells become U+FFFD. */
+const decodeJisBytes = (bytes: Uint8Array): string => {
+  let text = "";
+  let pos = 0;
+  while (pos < bytes.length) {
+    const b0 = bytes[pos];
+    const b1 = bytes[pos + 1];
+    if (isJisByte(b0) && isJisByte(b1)) {
+      text += jisPairChar(b0, b1) ?? "�";
+      pos += 2;
+    } else {
+      text += "�";
+      pos += 1;
+    }
+  }
+  return text;
+};
+
 /** Encode a search query string into target ROM bytes using the selected encoding or .tbl. */
 export const encodeRomQueryString = (
   query: string,
@@ -583,6 +637,28 @@ export const encodeRomQueryString = (
           return err(`Character '${char}' cannot be encoded in EUC-JP`);
         }
         for (const b of encoded) chunks.push(b);
+      }
+      return ok(Uint8Array.from(chunks));
+    }
+    case "jis": {
+      const map = getEucJpEncodeMap();
+      const chunks: number[] = [];
+      for (const char of query) {
+        const encoded = map.get(char);
+        const lead = encoded?.[0];
+        const trail = encoded?.[1];
+        if (
+          encoded?.length !== 2 ||
+          lead === undefined ||
+          trail === undefined ||
+          lead < 0xa1 ||
+          trail < 0xa1
+        ) {
+          return err(
+            `Character '${char}' has no two-byte JIS X 0208 code (raw JIS has no single-byte characters; use fullwidth forms)`,
+          );
+        }
+        chunks.push(lead & 0x7f, trail & 0x7f);
       }
       return ok(Uint8Array.from(chunks));
     }
@@ -721,6 +797,28 @@ export const decodeRomStringFromBytes = (
 
   let end = bytes.length;
   let foundTerminator = false;
+  if (canonical === "jis") {
+    // A terminator inside 0x21..0x7E must not split a character pair.
+    let i = 0;
+    while (i < bytes.length) {
+      if (terminatorByte !== null && bytes[i] === terminatorByte) {
+        end = i;
+        foundTerminator = true;
+        break;
+      }
+      i += isJisByte(bytes[i]) && isJisByte(bytes[i + 1]) ? 2 : 1;
+    }
+    const consumed = bytes.subarray(
+      0,
+      foundTerminator ? Math.min(end + 1, bytes.length) : end,
+    );
+    return {
+      decoded: decodeJisBytes(bytes.subarray(0, end)),
+      byteLength: consumed.length,
+      rawHex: formatHexPattern(consumed),
+      terminated: foundTerminator,
+    };
+  }
   if (terminatorByte !== null) {
     for (let i = 0; i < bytes.length; i++) {
       if (bytes[i] === terminatorByte) {
@@ -775,6 +873,7 @@ const multiByteGlyphLength = (
         : 0;
     return inRange(b0, 0xa1, 0xfe) && inRange(b1, 0xa1, 0xfe) ? 2 : 0;
   }
+  if (canonical === "jis") return isJisByte(b0) && isJisByte(b1) ? 2 : 0;
   if (canonical === "ascii") return 1;
   // UTF-8, also the fallback of a .tbl encoding without a table.
   const continuation = b0 < 0x80 ? 0 : b0 >= 0xf0 ? 3 : b0 >= 0xe0 ? 2 : 1;
@@ -1234,12 +1333,15 @@ function* scanByteStrings(
 ): Generator<RawScannedString, void, undefined> {
   const { bytes, minLength, terminatorByte, customTable, controlCodes } = input;
   const canonical = normalizeRomTextEncoding(input.encoding);
-  const sjisDecoder =
+  // Raw JIS runs hold only assigned pairs (see unitLengthAt), so they decode.
+  const unitDecoder: { decode(input: Uint8Array): string } | undefined =
     canonical === "sjis" || canonical === "cp932"
       ? new TextDecoder("shift-jis", { fatal: true })
       : canonical === "euc-jp"
         ? new TextDecoder("euc-jp", { fatal: true })
-        : undefined;
+        : canonical === "jis"
+          ? { decode: decodeJisBytes }
+          : undefined;
 
   const tblMapsZero =
     canonical === "tbl" &&
@@ -1250,6 +1352,8 @@ function* scanByteStrings(
   const isSjisFamily = canonical === "sjis" || canonical === "cp932";
   const unitLengthAt = (at: number): number => {
     const b0 = bytes[at] ?? 0;
+    if (canonical === "jis")
+      return jisPairChar(b0, bytes[at + 1]) === undefined ? 0 : 2;
     if (isSjisFamily) {
       const isLead = (b0 >= 0x81 && b0 <= 0x9f) || (b0 >= 0xe0 && b0 <= 0xfc);
       if (isLead) {
@@ -1351,7 +1455,7 @@ function* scanByteStrings(
       continue;
     }
 
-    if (sjisDecoder !== undefined) {
+    if (unitDecoder !== undefined) {
       let pos = cursor;
       let charCount = 0;
       let multibyteCount = 0;
@@ -1382,7 +1486,7 @@ function* scanByteStrings(
         if (unitLength === 0) break;
         if (controlCodes !== undefined) {
           try {
-            sjisDecoder.decode(bytes.subarray(pos, pos + unitLength));
+            unitDecoder.decode(bytes.subarray(pos, pos + unitLength));
           } catch {
             break;
           }
@@ -1415,7 +1519,7 @@ function* scanByteStrings(
         let acceptedEnd = pos;
         let acceptedTerminated = terminated;
         try {
-          decoded = sjisDecoder.decode(bytes.subarray(cursor, contentEnd));
+          decoded = unitDecoder.decode(bytes.subarray(cursor, contentEnd));
         } catch {
           const parts: string[] = [];
           let prefixChars = 0;
@@ -1426,7 +1530,7 @@ function* scanByteStrings(
             if (unitLength === 0) break;
             try {
               parts.push(
-                sjisDecoder.decode(bytes.subarray(scan, scan + unitLength)),
+                unitDecoder.decode(bytes.subarray(scan, scan + unitLength)),
               );
             } catch {
               break;

@@ -194,6 +194,14 @@ export const runLocalRomTool = async (input: {
           "DOS extender LE/LX internal fixups are applied before scanning, so pointer slots and relocated operands read as linear addresses; the file stores zeros there. Reported file offsets and digests identify the original file.",
         );
       }
+      if (
+        isConsoleBinaryTarget(parsed.value) &&
+        parsed.value.format === "pc98-ipl"
+      ) {
+        limitations.push(
+          "PC-98 IPL addresses are linear (segment 0x1fc0 * 16 + offset), so the boot sector starts at 0x1fc00. Near pointers need base_address = 0x1fc00.",
+        );
+      }
     } else if (
       input.loadSelection?.format === undefined &&
       parsed.error instanceof BinaryTargetError &&

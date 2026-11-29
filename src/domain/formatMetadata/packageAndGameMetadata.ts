@@ -1,6 +1,14 @@
 import { z } from "zod";
 import { jsonRecordSchema } from "../jsonRecord.js";
 import { jsonValueSchema } from "../jsonValue.js";
+import {
+  JAPANESE_PC_DISK_CONTAINERS,
+  JAPANESE_PC_DISK_MEDIA,
+} from "../japanesePcDiskContainers.js";
+import {
+  JAPANESE_PC_BOOT_KINDS,
+  JAPANESE_PC_FAT_DIALECTS,
+} from "../japanesePcDiskFat.js";
 import { offset, sha256Hex, uint16, uint32, uint8 } from "./primitives.js";
 
 /** Parsed source fields owned by the PCK adapter, independent of content hashes. */
@@ -534,6 +542,149 @@ export const megaDriveRomEntryMetadataSchema = z.strictObject({
 });
 export type MegaDriveRomEntryMetadata = z.infer<
   typeof megaDriveRomEntryMetadataSchema
+>;
+
+/** Stored Shift_JIS bytes and their lenient display text. */
+const japanesePcTextSchema = z.strictObject({
+  /** Invalid sequences decode as U+FFFD; `raw_hex` is authoritative. */
+  text: z.string(),
+  raw_hex: z.string().regex(/^(?:[0-9a-f]{2})*$/u),
+});
+
+const japanesePcBootSchema = z.strictObject({
+  /**
+   * `dos-bpb`, `human68k-bpb` and `pc98-implied-bpb` describe a FAT volume.
+   * `pc98-implied-bpb` has no stored BPB: the 1232 KB geometry is implied by
+   * media byte 0xFE in the first FAT. The other kinds only classify the
+   * first instruction or the fill.
+   */
+  kind: z.enum(JAPANESE_PC_BOOT_KINDS),
+  /** Bytes 3 to 10 of a DOS boot sector; null for the other kinds. */
+  oem_name: japanesePcTextSchema.nullable(),
+});
+
+const japanesePcFileSystemSchema = z.strictObject({
+  dialect: z.enum(JAPANESE_PC_FAT_DIALECTS),
+  fat_width: z.union([z.literal(12), z.literal(16)]),
+  sector_bytes: uint16,
+  sectors_per_cluster: uint8,
+  reserved_sectors: uint16,
+  fat_count: uint8,
+  root_entries: uint16,
+  total_sectors: uint32,
+  media_descriptor: uint8,
+  sectors_per_fat: uint16,
+  cluster_count: uint32,
+  volume_label: japanesePcTextSchema.nullable(),
+  directory_count: uint32,
+  file_count: uint32,
+});
+
+const japanesePcPartitionSchema = z.strictObject({
+  /** Slot in the 16-entry PC-98 partition table. */
+  index: uint8,
+  /** Stored MID byte; bit 7 marks a bootable partition. */
+  boot_id: uint8,
+  /** Stored SID byte; bit 7 marks an active partition. */
+  system_id: uint8,
+  /** Sixteen stored name bytes; `text` drops trailing spaces and NULs. */
+  name: japanesePcTextSchema,
+  /** Sector numbers in the disk's own sector size. */
+  start_sector: uint32,
+  /** Exclusive end: the end cylinder is included whole. */
+  end_sector: uint32,
+  image_offset: offset,
+  /** Bytes present in the image; less than declared when the disk ends early. */
+  image_bytes: offset,
+  boot: japanesePcBootSchema,
+  file_system: japanesePcFileSystemSchema.nullable(),
+});
+
+const japanesePcDiskSchema = z.strictObject({
+  index: uint32,
+  media: z.enum(JAPANESE_PC_DISK_MEDIA),
+  file_offset: offset,
+  file_bytes: offset,
+  header_bytes: offset,
+  /** D88 disk name or T98 comment; null when the container stores none. */
+  name: japanesePcTextSchema.nullable(),
+  write_protected: z.boolean().nullable(),
+  /** D88 media byte, NFD/FDI disk BIOS device type, or DIM media type. */
+  media_code: uint8.nullable(),
+  media_label: z.string().nullable(),
+  /**
+   * `contiguous` is one stored range in logical sector order. `assembled`
+   * joins per-track sectors in record order. `unavailable` means the
+   * sectors are not uniform enough to place; tracks are extracted instead.
+   */
+  image: z.enum(["contiguous", "assembled", "unavailable"]),
+  image_bytes: offset.nullable(),
+  sector_bytes: uint32.nullable(),
+  sectors_per_track: uint32.nullable(),
+  heads: uint32.nullable(),
+  cylinders: uint32.nullable(),
+  /** Per-track containers only. */
+  stored_tracks: uint32.nullable(),
+  stored_sectors: uint32.nullable(),
+  /** Null when no linear image exists. */
+  boot: japanesePcBootSchema.nullable(),
+  file_system: japanesePcFileSystemSchema.nullable(),
+  /** PC-98 hard disk partitions; empty otherwise. */
+  partitions: z.array(japanesePcPartitionSchema).max(16),
+});
+
+/**
+ * PC-98, PC-88, X68000 and FM Towns disk image container and the FAT
+ * volumes found inside it.
+ */
+export const japanesePcDiskMetadataSchema = z.strictObject({
+  kind: z.literal("japanese-pc-disk"),
+  container: z.enum(JAPANESE_PC_DISK_CONTAINERS),
+  disks: z.array(japanesePcDiskSchema).min(1),
+});
+export type JapanesePcDiskMetadata = z.infer<
+  typeof japanesePcDiskMetadataSchema
+>;
+
+const japanesePcTrackSchema = z.strictObject({
+  cylinder: uint8,
+  head: uint8,
+  sectors: uint16,
+});
+
+const japanesePcFileSchema = z.strictObject({
+  /** Stored name bytes per path component, as `NAME.EXT`. */
+  path: z.array(japanesePcTextSchema).min(1),
+  attributes: uint8,
+  dos_time: uint16,
+  dos_date: uint16,
+  first_cluster: uint16,
+  declared_size: uint32,
+  /** Runs of consecutive clusters; 0 for an empty file. */
+  fragments: uint32,
+  /** False when the cluster chain ends before the declared size. */
+  complete: z.boolean(),
+});
+
+/** One extracted range of a Japanese PC disk image. */
+export const japanesePcDiskEntryMetadataSchema = z.strictObject({
+  kind: z.literal("japanese-pc-disk-entry"),
+  role: z.enum([
+    "disk-image",
+    "boot-sector",
+    "track",
+    "partition-image",
+    "file",
+  ]),
+  disk: uint32,
+  partition: uint8.nullable(),
+  /** Offset in the linear disk image; null for tracks. */
+  image_offset: offset.nullable(),
+  track: japanesePcTrackSchema.nullable(),
+  file: japanesePcFileSchema.nullable(),
+});
+export type JapanesePcDiskEntryMetadata = z.infer<
+  typeof japanesePcDiskEntryMetadataSchema
 >;
 /** Byte order of a Nintendo 64 ROM image, named by its usual extension. */
 export const N64_BYTE_ORDERS = ["z64", "v64", "n64"] as const;

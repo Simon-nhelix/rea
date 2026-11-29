@@ -79,6 +79,7 @@ const IDA_ARCHITECTURES = {
   gekko: "ghidra",
   r4300: "ghidra",
   tlcs900h: "ghidra",
+  z80: "ghidra",
   riscv: "ghidra",
   powerpc: "ghidra",
   m68k: "unsupported",

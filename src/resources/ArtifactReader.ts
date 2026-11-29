@@ -255,6 +255,7 @@ export interface ArtifactReader {
     | "ines"
     | "nds"
     | "mega-drive-rom"
+    | "japanese-pc-disk"
     | "n64-rom"
     | "godot-pck"
     | "unityfs"

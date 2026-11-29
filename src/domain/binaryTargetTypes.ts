@@ -50,6 +50,7 @@ export const BINARY_ARCHITECTURES = [
   "gekko",
   "r4300",
   "tlcs900h",
+  "z80",
   "riscv",
   "powerpc",
   "m68k",
@@ -159,6 +160,7 @@ export const CONSOLE_ONLY_ARCHITECTURES = [
   "gekko",
   "r4300",
   "tlcs900h",
+  "z80",
 ] as const satisfies readonly BinaryArchitecture[];
 export type ConsoleOnlyArchitecture =
   (typeof CONSOLE_ONLY_ARCHITECTURES)[number];

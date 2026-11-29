@@ -1052,6 +1052,15 @@ These analysis targets are separate from the container inventories that
 `inspect_artifact` reads (`nds`, `ines`, `mega-drive-rom`, `n64-rom`): the
 container lists members, and the console target opens the CPU view in Ghidra.
 
+PC-98, PC-88, X68000 and FM Towns disk images (D88, NFD, FDI, HDI, NHD, DIM,
+raw 1232 KB 2HD) are inventoried by `inspect_artifact` as
+`japanese-pc-disk`: disk image, boot sector, PC-98 partitions and FAT12/16
+files (including Human68k) become extractable members. Four further targets open what
+they hold: `pc98-ipl` (x86 real mode at `0x1FC00`), `pc88-ipl` (Z80 at
+`0xC000`), `x68k-x` (Human68k `.x`, 68000) and `pharlap-exp` (FM Towns
+`P3`/`MP`, flat 32-bit x86). See
+[Japanese PC disk images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/japanese-pc-disks.md).
+
 For SNES, preserve CPU addresses and source file offsets separately. Ordinary
 LoROM/HiROM mirrors are mapped; extended or cartridge-specific layouts remain
 unverified. At an unreachable 65816 entry, obtain E/M/X from a known flow or
@@ -1096,11 +1105,12 @@ Four specialized workflows support console ROM string extraction, pointer table
 analysis, and code cave discovery:
 
 - `search_rom_strings` (CLI `rea search-rom-strings <path>`): search or scan ROM
-  bytes using `sjis`/`cp932`, `euc-jp`, `utf-8`, `utf-16le`, `utf-16be`, `ascii`,
-  or custom `.tbl` character tables (`table_path` / `table_text`, multi-byte hex
-  keys, control tokens, and `terminator_byte`). Runs directly on local ROM
-  bytes without a disassembler session by default (`resolve_xrefs` defaults to
-  false; CLI `--resolve-xrefs` opts in). Page large result sets with
+  bytes using `sjis`/`cp932`, `euc-jp`, raw JIS X 0208 `jis`, `utf-8`,
+  `utf-16le`, `utf-16be`, `ascii`, or custom `.tbl` character tables
+  (`table_path` / `table_text`, multi-byte hex keys, control tokens, and
+  `terminator_byte`). Runs directly on local ROM bytes without a disassembler
+  session by default (`resolve_xrefs` defaults to false; CLI `--resolve-xrefs`
+  opts in). Page large result sets with
   `next_cursor` / `cursor`; raw `bytes_hex` is omitted unless `include_hex` is set.
   16-bit word text: `sjis-le16` (Shift-JIS code in a little-endian word) and
   `tile-le16`/`tile-be16` (tilemap words; `.tbl` keys are tile indexes,

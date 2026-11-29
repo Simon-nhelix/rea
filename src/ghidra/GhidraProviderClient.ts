@@ -700,6 +700,26 @@ export const createGhidraProviderClient = (input: {
                 "DOS extender LE/LX objects are mapped at their relocation base addresses in one flat 32-bit address space, and internal fixups are written over the file bytes the way the extender does at load time, so code and pointer tables read relocated addresses. Selector halves of 16:16 and 16:32 fixups are chosen by the extender at run time and are not modeled; zero-filled object tails are uninitialized memory. The Watcom register calling convention is not modeled (decompilation uses the gcc cdecl specification), and DOS/BIOS interrupts, DPMI services and extender runtime behavior are not emulated.",
               ]
             : []),
+          ...(consoleRom.format === "pc98-ipl"
+            ? [
+                "PC-98 boot sector (IPL) is mapped at the BIOS load address 0x1fc00 and analyzed in x86 real mode with CS, DS and ES statically set to segment 0x1fc0 inside its 64 KiB window; segment changes made by the code are not tracked. The BIOS loads only the first boot sector; file bytes past it are mapped contiguously for convenience, not because the BIOS loads them. Ghidra resolves near jumps inside 64 KiB-aligned linear windows, so a near jump that crosses linear 0x20000 resolves to the wrong address. BIOS calls, I/O ports and the sectors the IPL reads are not emulated.",
+              ]
+            : []),
+          ...(consoleRom.format === "pc88-ipl"
+            ? [
+                "PC-88 boot sector is mapped at 0xc000 in the Z80 address space, where the boot ROM loads the first sector and jumps to it. File bytes past that sector are mapped contiguously for convenience. The run-time bank state of 0x0000-0x7fff (N88-BASIC ROM or RAM), port I/O and the sectors the loader reads are not modeled.",
+              ]
+            : []),
+          ...(consoleRom.format === "x68k-x"
+            ? [
+                "Human68k .X text and data are mapped at the header's link base address without applying the relocation table, so absolute references are correct for that base; Human68k chooses the actual load address at run time. BSS and the rest of main RAM are uninitialized memory. Human68k DOS calls (0xffxx F-line instructions), IOCS traps and bound modules after the image are not modeled.",
+              ]
+            : []),
+          ...(consoleRom.format === "pharlap-exp"
+            ? [
+                "PharLap .EXP load image is mapped at its offset in the flat 32-bit program segment, followed by the zero-filled minimum data area. FM Towns video memory, sprite RAM and I/O are reached through extender selectors rather than this segment and are not mapped, so far pointers through those selectors stay unresolved. P3 relocation entries and MP selector fixups are not applied, decompilation uses the gcc cdecl specification, and TBIOS, DOS-Extender and DOS interrupt services are not emulated.",
+              ]
+            : []),
           ...(consoleRom.format === "n64"
             ? [
                 "Nintendo 64 maps the whole cartridge image so file offset 0x1000 sits at the header boot address, matching the IPL3 DMA of the boot image into RDRAM. Beyond that initial image the game DMAs code and data into RDRAM itself, so shown addresses there are cartridge-image coordinates, not established runtime addresses. The cartridge PI DOM1 window (0xb0000000), TLB-mapped segments and RSP microcode are not modeled. Byteswapped (.v64) and little-endian (.n64) dumps are normalized to native big-endian bytes before analysis; reported file offsets still identify the original dump. The VR4300 is decoded with the 32-bit MIPS language most Nintendo 64 software runs in; 64-bit-mode register semantics are not separately modeled.",

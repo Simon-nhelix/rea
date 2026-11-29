@@ -6,6 +6,11 @@ import { expect, it } from "vitest";
 
 import { im4p } from "../../../../src/domain/apple/image4.fixture.js";
 import { bfltFile } from "../../../../src/domain/bfltExecutable.fixture.js";
+import {
+  d88FromLinear,
+  FLOPPY_2HD,
+  raw2hdFloppy,
+} from "../../../../src/domain/japanesePcDisk.fixture.js";
 import { megaDriveRom } from "../../../../src/domain/megaDriveRom.fixture.js";
 import { n64RomImage } from "../../../../src/domain/n64Rom.fixture.js";
 import { windowsShortcutBytes } from "../../../fixtures/binaryDiagnostics/windowsShortcut.js";
@@ -232,6 +237,35 @@ it("classifies a synthetic Mega Drive ROM", async () => {
   );
 
   expect(inspection.subject.root_format).toBe("mega-drive-rom");
+});
+
+it("inventories the files of a synthetic PC-98 D88 floppy", async () => {
+  const directory = await createTestTempDirectory("rea-standalone-format-");
+  const path = await writeBytes("game.d88", () =>
+    d88FromLinear(raw2hdFloppy(), FLOPPY_2HD),
+  )(directory);
+  const evidence = parseEvidence(
+    await runProviderAnalysis(path, "inspect_artifact", {}).then(
+      projectCliAnalysisResult,
+    ),
+  );
+  const inspection = artifactInspectionResultSchema.parse(
+    evidence.normalized_result,
+  );
+
+  expect(inspection.subject.root_format).toBe("japanese-pc-disk");
+  const inventory = inspection.substeps[0]?.evidence.normalized_result;
+  expect(
+    inventory?.occurrences
+      .map((row) => row.logical_path)
+      .filter((logicalPath) => logicalPath.startsWith("files/")),
+  ).toEqual(
+    expect.arrayContaining([
+      "files/README.TXT",
+      "files/日本.DAT",
+      "files/SUB/INNER.BIN",
+    ]),
+  );
 });
 
 it("inventories a Nintendo 64 ROM in any byte order as n64-rom", async () => {

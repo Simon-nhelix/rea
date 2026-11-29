@@ -103,6 +103,12 @@
       "reason": "Bounds one IA5, UTF8 or PrintableString retained as text."
     }
   },
+  "src/artifacts/JapanesePcDiskArtifactReader.ts": {
+    "\"The Japanese PC disk image byte ceiling\"": {
+      "class": "representation",
+      "reason": "The reader keeps the whole image in memory. 2 GiB holds one FAT16 volume at its 32 KiB-cluster limit; a larger hard-disk image is refused before allocation."
+    }
+  },
   "src/artifacts/MegaDriveRomArtifactReader.ts": {
     "\"The Mega Drive ROM byte ceiling\"": {
       "class": "format",

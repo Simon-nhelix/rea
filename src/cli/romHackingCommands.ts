@@ -305,7 +305,7 @@ export const registerRomHackingCommands = (
 ): void => {
   registerCliCommand(cli, CLI_COMMANDS.searchRomStrings, {
     description:
-      "Search or scan console ROM memory for Shift-JIS, EUC-JP, UTF, ASCII, or custom .tbl text",
+      "Search or scan console ROM memory for Shift-JIS, EUC-JP, raw JIS, UTF, ASCII, or custom .tbl text",
     args: z.object({
       path: z.string().describe("Console ROM or executable path"),
     }),

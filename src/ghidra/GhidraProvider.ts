@@ -122,6 +122,7 @@ const GHIDRA_ARCHITECTURES = {
   gekko: true,
   r4300: true,
   tlcs900h: true,
+  z80: true,
   riscv: true,
   powerpc: true,
   m68k: true,

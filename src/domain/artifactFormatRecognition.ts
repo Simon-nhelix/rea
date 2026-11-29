@@ -14,6 +14,7 @@ import { nesContainerFormat, parseInesLayout } from "./inesContainer.js";
 import { type MegaDriveLayout, recognizeMegaDriveRom } from "./megaDriveRom.js";
 import { n64RomRecognition } from "./n64Rom.js";
 import { hasNdsHeader } from "./ndsRom.js";
+import { recognizesJapanesePcDisk } from "./japanesePcDisk.js";
 import {
   hasIso9660Signature,
   ISO9660_DESCRIPTOR_OFFSET,
@@ -68,6 +69,7 @@ export type RecognizedArtifactFormat = Extract<
   | "ines"
   | "nds"
   | "mega-drive-rom"
+  | "japanese-pc-disk"
   | "n64-rom"
   | "zip"
   | "godot-pck"
@@ -324,6 +326,16 @@ export const ARTIFACT_FORMAT_RECOGNIZERS: readonly ArtifactFormatRecognizer[] =
     ({ prefix, fileSize }) =>
       megaDriveLayout(prefix, fileSize) === "smd"
         ? { state: "recognized", format: "mega-drive-rom" }
+        : undefined,
+    // A Japanese PC disk container has a fixed header and a declared size
+    // that must match the file; a raw 1232 KB dump has an exact size and a
+    // boot sector. A PC-98 boot sector may start with E9, the ESP image magic,
+    // and a disk is never an ESP flash dump, so both are decided first. A
+    // native executable header wins, as for Mega Drive images.
+    ({ prefix, fileSize }) =>
+      !claimsExecutableHeader(prefix, fileSize) &&
+      recognizesJapanesePcDisk(prefix, fileSize)
+        ? { state: "recognized", format: "japanese-pc-disk" }
         : undefined,
     // A C3 or S3 flash dump begins with its bootloader image, so the flash
     // layout is decided before the image header.

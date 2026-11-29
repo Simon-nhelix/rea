@@ -229,6 +229,7 @@ const HOPPER_ARCHITECTURE_FLAGS = {
   gekko: "console-only",
   r4300: "console-only",
   tlcs900h: "console-only",
+  z80: "console-only",
   riscv: null,
   powerpc: null,
   m68k: "raw-only",

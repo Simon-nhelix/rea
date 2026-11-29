@@ -11,6 +11,14 @@ import {
   parseRawBinaryEntryPoint,
   type RawBinaryAdmissionRejection,
 } from "./rawBinary.js";
+import {
+  admitPc88Ipl,
+  admitPc98Ipl,
+  admitPharLapExp,
+  admitX68kX,
+  isHuman68kExecutableHeader,
+  isPharLapExpHeader,
+} from "./japanesePcTargets.js";
 
 /** Supported console ROM and executable target formats. */
 export type ConsoleTargetFormat = (typeof CONSOLE_TARGET_FORMATS)[number];
@@ -38,7 +46,8 @@ export type ConsoleArchitecture =
   | "sm83"
   | "r4300"
   | "tlcs900h"
-  | "x86";
+  | "x86"
+  | "z80";
 
 /** One file-backed segment mapping in the console's virtual address space. */
 export interface ConsoleFileMapping {
@@ -82,6 +91,11 @@ export interface ConsoleTargetAdmission {
    * offsets and virtual addresses are unchanged by it.
    */
   readonly fileByteSwap?: 16 | 32;
+  /**
+   * Real-mode segment the loader assumes in CS, DS and ES for the mapped
+   * bytes inside its 64 KiB window. Absent means no fixed segment is known.
+   */
+  readonly realModeSegment?: number;
 }
 
 const GBA_LOGO_PREFIX = Buffer.from([
@@ -423,6 +437,16 @@ export const detectConsoleFormatFromHeader = (
     return "ngp";
   }
 
+  // Human68k .X executable (Sharp X68000)
+  if (isHuman68kExecutableHeader(bytes, fileSize, lowerPath)) {
+    return "x68k-x";
+  }
+
+  // PharLap 386|DOS-Extender .EXP executable (Fujitsu FM Towns)
+  if (isPharLapExpHeader(bytes, fileSize, lowerPath)) {
+    return "pharlap-exp";
+  }
+
   // 20. DOS extender LE/LX module behind an MZ stub (DOS/4GW, PMODE/W, DOS/32A)
   if (
     bytes.length >= 0x40 &&
@@ -553,6 +577,14 @@ export const admitConsoleTarget = (input: {
       return admitNgp(headerBytes, fileBytes, explicitEntry);
     case "dos-le":
       return admitDosLe(innerHeaderBytes, fileBytes, explicitEntry);
+    case "pc98-ipl":
+      return admitPc98Ipl(headerBytes, fileBytes, explicitEntry);
+    case "pc88-ipl":
+      return admitPc88Ipl(headerBytes, fileBytes, explicitEntry);
+    case "x68k-x":
+      return admitX68kX(headerBytes, fileBytes, explicitEntry);
+    case "pharlap-exp":
+      return admitPharLapExp(headerBytes, fileBytes, explicitEntry);
   }
 };
 
@@ -3109,6 +3141,9 @@ export const formatConsoleTargetSpecTsv = (
   ];
   if (admission.fileByteSwap !== undefined) {
     lines.push(`swap\t${admission.fileByteSwap}`);
+  }
+  if (admission.realModeSegment !== undefined) {
+    lines.push(`seg\t${hex32(admission.realModeSegment)}`);
   }
   const entry = (() => {
     try {

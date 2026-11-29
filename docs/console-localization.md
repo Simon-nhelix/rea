@@ -116,9 +116,11 @@ default otherwise) keeps `base_address + value` through the target's address
 mapping. In segment mode `--base-address` must stay 0, and the tools need local
 file bytes.
 
-For admitted raw binaries, `--load-address` defines the image mapping; it does
-not replace `--base-address`. Raw reads accept mapped addresses and legacy file
-offset aliases, with mapped addresses taking precedence if ranges overlap.
+For admitted raw binaries, pointer commands map file offset 0 at
+`--entry-point`, because their `--base-address` is the pointer base. String
+and cave commands take `--base-address` as the address of file offset 0 when
+it differs from `--entry-point`. Raw reads accept mapped addresses and legacy
+file offset aliases, with mapped addresses taking precedence if ranges overlap.
 Use `--segment 0:<length>` to state explicitly that pointers are offsets within
 the whole raw file. `--infer-base-address` returns ranked overlay candidates;
 the inferred address remains a heuristic requiring independent confirmation.
@@ -252,11 +254,11 @@ points, counting no code and no argument byte), `longest_line_characters`, and
 `control_codes` with each occurrence's `offset`, `byte_length` and
 `arguments_hex`. A code whose arguments run past the read window is reported
 with `arguments_truncated`. Codes match only between whole glyphs, so a code
-byte never splits a Shift-JIS, EUC-JP or UTF-8 character or a multi-byte `.tbl`
-entry. The string terminator ends the string without appearing in the text or
-in the occurrence list, and a `.tbl` end token ends it as in a plain decode; a
-declared code of the same byte takes precedence, because the declaration states
-what that byte means here.
+byte never splits a Shift-JIS, EUC-JP, raw JIS or UTF-8 character or a
+multi-byte `.tbl` entry. The string terminator ends the string without
+appearing in the text or in the occurrence list, and a `.tbl` end token ends it
+as in a plain decode; a declared code of the same byte takes precedence,
+because the declaration states what that byte means here.
 
 ```sh
 cat > codes.json <<'JSON'
@@ -408,6 +410,11 @@ Saturn standalone IP.BIN boot analysis is distinct from the separately loaded
 game executable. NDS entry analysis covers the selected ARM9 image; it does not
 establish ARM7 or runtime overlay coverage. Bank-switched consoles expose
 static mapped windows, not every possible runtime bank selection.
+
+PC-98, PC-88, X68000 and FM Towns programs come from disk images. Extract them
+with `extract-artifact`, then select `pc98-ipl`, `pc88-ipl`, `x68k-x` or
+`pharlap-exp`. Raw JIS X 0208 text uses `--encoding jis`. See
+[Japanese PC disk images](guides/firmware/japanese-pc-disks.md).
 
 PC Engine cartridge admission establishes only bank0 at `$E000..$FFFF` for
 reset analysis. The reset value is preserved even when it points outside that

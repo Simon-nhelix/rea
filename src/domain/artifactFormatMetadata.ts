@@ -25,6 +25,8 @@ import {
   switchExecutableEntryMetadataSchema,
   megaDriveRomMetadataSchema,
   megaDriveRomEntryMetadataSchema,
+  japanesePcDiskMetadataSchema,
+  japanesePcDiskEntryMetadataSchema,
   n64RomEntryMetadataSchema,
   n64RomMetadataSchema,
 } from "./formatMetadata/packageAndGameMetadata.js";
@@ -160,6 +162,8 @@ export const artifactFormatMetadataSchema = z.discriminatedUnion("kind", [
   ndsEntryMetadataSchema,
   megaDriveRomMetadataSchema,
   megaDriveRomEntryMetadataSchema,
+  japanesePcDiskMetadataSchema,
+  japanesePcDiskEntryMetadataSchema,
   n64RomMetadataSchema,
   n64RomEntryMetadataSchema,
 ]);
@@ -548,6 +552,14 @@ const declarationsByKind: {
   "mega-drive-rom-entry": {
     notCompared:
       "Its role is in its path and its image offset is layout; content comparison covers its bytes.",
+  },
+  "japanese-pc-disk": {
+    notCompared:
+      "Its container, geometry and file-system facts come from the image's own bytes, which content comparison covers.",
+  },
+  "japanese-pc-disk-entry": {
+    notCompared:
+      "Its role and stored names are in its path and its offsets are layout; content comparison covers its bytes.",
   },
   fit: {
     notCompared:

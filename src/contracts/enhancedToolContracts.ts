@@ -150,7 +150,7 @@ export const ENHANCED_TOOL_CONTRACTS = [
   enhanced(
     "search_rom_strings",
     evidenceEffects,
-    "Search or scan console ROM memory for localized text in Shift-JIS (sjis/cp932), EUC-JP, UTF-8, UTF-16LE/BE, ASCII, custom .tbl character tables, or 16-bit words (sjis-le16 byte-swapped Shift-JIS, tile-le16/be16 tilemap words through a tile .tbl). Range scans can filter noise (fullwidth_only, min_kana, max_level2_kanji_ratio, min_text_score, require_terminator) and dedupe identical strings with occurrences. Returns virtual addresses, ROM file offsets, raw hex bytes, decoded text, and incoming cross-references for localization and ROM hacking workflows.",
+    "Search or scan console ROM memory for localized text in Shift-JIS (sjis/cp932), EUC-JP, raw JIS X 0208 (jis), UTF-8, UTF-16LE/BE, ASCII, custom .tbl character tables, or 16-bit words (sjis-le16 byte-swapped Shift-JIS, tile-le16/be16 tilemap words through a tile .tbl). Range scans can filter noise (fullwidth_only, min_kana, max_level2_kanji_ratio, min_text_score, require_terminator) and dedupe identical strings with occurrences. Returns virtual addresses, ROM file offsets, raw hex bytes, decoded text, and incoming cross-references for localization and ROM hacking workflows.",
     enhancedInputSchemas.search_rom_strings,
   ),
   enhanced(
@@ -162,7 +162,7 @@ export const ENHANCED_TOOL_CONTRACTS = [
   enhanced(
     "discover_pointer_tables",
     evidenceEffects,
-    "Automatically discover candidate 16-bit, 24-bit, or 32-bit string pointer tables in console ROM or executable memory by scanning for contiguous sequences of pointers whose targets decode to valid strings in Shift-JIS, EUC-JP, UTF, ASCII, or custom .tbl character tables. Reports entry counts, unique target counts, min/max/average string byte lengths for UI width triage, and sample string previews.",
+    "Automatically discover candidate 16-bit, 24-bit, or 32-bit string pointer tables in console ROM or executable memory by scanning for contiguous sequences of pointers whose targets decode to valid strings in Shift-JIS, EUC-JP, raw JIS, UTF, ASCII, or custom .tbl character tables. Reports entry counts, unique target counts, min/max/average string byte lengths for UI width triage, and sample string previews.",
     enhancedInputSchemas.discover_pointer_tables,
   ),
   enhanced(

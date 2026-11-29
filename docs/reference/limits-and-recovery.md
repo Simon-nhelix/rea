@@ -823,6 +823,12 @@ SMD block ceiling`). Both are fixed format ceilings. This release has no
 runtime override. See
 [Sega Mega Drive ROMs](../guides/firmware/mega-drive-roms.md).
 
+Japanese PC disk image inventory admits a file of at most 2 GiB (`The
+Japanese PC disk image byte ceiling`, 2147483648 bytes). It is a fixed input
+ceiling. This release has no runtime override. A larger file is refused before
+its bytes are buffered. See
+[Japanese PC disk images](../guides/firmware/japanese-pc-disks.md).
+
 `artifact.member_count` (launch seed `REA_ARTIFACT_MEMBER_COUNT`, default
 100,000, range 1 to 2,147,483,647) is the session default for the per-call
 member counts `bun.module_count`, `dotnet_bundle.entry_count`,

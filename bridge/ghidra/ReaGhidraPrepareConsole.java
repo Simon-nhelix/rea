@@ -126,6 +126,7 @@ public final class ReaGhidraPrepareConsole extends GhidraScript {
         String entryHex = null;
         String loader = null;
         int swapMode = 0;
+        Long realModeSegment = null;
         List<FileMapSpec> fileMaps = new ArrayList<>();
         List<MemoryRegionSpec> memRegions = new ArrayList<>();
         List<LoaderPatchSpec> loaderPatches = new ArrayList<>();
@@ -183,6 +184,18 @@ public final class ReaGhidraPrepareConsole extends GhidraScript {
                         );
                     }
                     swapMode = parsed;
+                }
+                case "seg" -> {
+                    if (fields.length != 2) {
+                        throw new IllegalArgumentException("Malformed seg record in console spec");
+                    }
+                    long parsed = parseHex(fields[1]);
+                    if (parsed > 0xffffL) {
+                        throw new IllegalArgumentException(
+                            "Unsupported console spec real-mode segment: " + fields[1]
+                        );
+                    }
+                    realModeSegment = parsed;
                 }
                 case "fix" -> {
                     if (fields.length != 3 || fields[2].isEmpty() ||
@@ -347,7 +360,14 @@ public final class ReaGhidraPrepareConsole extends GhidraScript {
             applyGbaFields(space, memory, maxOffset, GBA_HEADER_FIELDS);
         }
 
-        if (expectedLanguage.equals("x86:LE:16:Real Mode")) {
+        if (realModeSegment != null) {
+            if (!expectedLanguage.equals("x86:LE:16:Real Mode")) {
+                throw new IllegalArgumentException(
+                    "Console spec seg record requires x86 real mode"
+                );
+            }
+            applyRealModeSegmentContext(space, fileMaps, realModeSegment);
+        } else if (expectedLanguage.equals("x86:LE:16:Real Mode")) {
             applyWonderSwanSegmentContext(space, fileMaps);
         }
 
@@ -579,6 +599,39 @@ public final class ReaGhidraPrepareConsole extends GhidraScript {
                     );
                 }
                 cursor = chunkEnd + 1;
+            }
+        }
+    }
+
+    /**
+     * Set CS, DS and ES to one declared real-mode segment on the mapped bytes
+     * that segment can address (linear segment * 16 through + 0xffff). SS is
+     * left unset because the stack location is not declared.
+     */
+    private void applyRealModeSegmentContext(
+        AddressSpace space,
+        List<FileMapSpec> fileMaps,
+        long segment
+    ) throws Exception {
+        long windowStart = segment << 4;
+        long windowEnd = windowStart + 0xffffL;
+        BigInteger value = BigInteger.valueOf(segment);
+        Register[] registers = {
+            currentProgram.getRegister("CS"),
+            currentProgram.getRegister("DS"),
+            currentProgram.getRegister("ES"),
+        };
+        for (FileMapSpec map : fileMaps) {
+            if (map.byteLength <= 0) continue;
+            long first = Math.max(map.address, windowStart);
+            long last = Math.min(map.address + map.byteLength - 1, windowEnd);
+            if (first > last) continue;
+            Address start = space.getAddress(first);
+            Address end = space.getAddress(last);
+            for (Register register : registers) {
+                if (register != null) {
+                    currentProgram.getProgramContext().setValue(register, start, end, value);
+                }
             }
         }
     }

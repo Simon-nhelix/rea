@@ -290,8 +290,10 @@ explicit path or endpoint and do not need it.
     ([recorded crash guide](https://github.com/morluto/rea/blob/main/docs/guides/native/recorded-crashes.md)).
 - Console ROM or console executable (`psx-exe`, `ps2-elf`, `psp`, `ps3`, `xbox`,
   `gc-dol`, `gba`, `nds-arm9`, `saturn`, `md`, `snes`, `pce`, `nes`, `gb`, `wsc`,
-  `dc-bin`, `n64`, `ngp`): use `search_rom_strings`, `discover_pointer_tables`,
-  `scan_pointer_table`, and `find_code_caves` for string/table/cave workflows
+  `dc-bin`, `n64`, `ngp`), or a Japanese PC program extracted from a
+  `japanese-pc-disk` image (`pc98-ipl`, `pc88-ipl`, `x68k-x`, `pharlap-exp`):
+  use `search_rom_strings`, `discover_pointer_tables`, `scan_pointer_table`,
+  and `find_code_caves` for string/table/cave workflows
   (these run directly on local ROM bytes by default; pass `resolve_xrefs: true`
   only when cross-references are needed), or `open_binary` for Ghidra
   decompilation and cross-references. CD images (`.cue`) and files of unknown

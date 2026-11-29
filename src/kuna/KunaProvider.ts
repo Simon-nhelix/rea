@@ -75,6 +75,7 @@ const KUNA_ARCHITECTURE_LABELS = {
   gekko: null,
   r4300: null,
   tlcs900h: null,
+  z80: null,
   riscv: null,
   powerpc: null,
   m68k: null,

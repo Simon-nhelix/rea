@@ -614,6 +614,11 @@ export const documentationSections = [
         route: "/n64-roms",
       },
       {
+        text: "Japanese PC disk images",
+        source: "guides/firmware/japanese-pc-disks.md",
+        route: "/japanese-pc-disks",
+      },
+      {
         text: "WeChat mini-program wxapkg archives",
         source: "wxapkg.md",
         route: "/wxapkg",

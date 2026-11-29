@@ -35,6 +35,17 @@ import { twoVolumeUbiImage } from "./firmware/ubiImage.fixture.js";
 import { buildIso9660Image } from "./iso9660/iso9660.fixture.js";
 import { ISO9660_DESCRIPTOR_OFFSET } from "./iso9660/iso9660Structures.js";
 import {
+  anexFromLinear,
+  d88FromLinear,
+  dimFromLinear,
+  FLOPPY_2HD,
+  nfdR0FromLinear,
+  nhdFromLinear,
+  pc98HardDisk,
+  raw2hdFloppy,
+  SASI_HARD_DISK,
+} from "./japanesePcDisk.fixture.js";
+import {
   interleaveMegaDriveSmd,
   megaDriveRom,
 } from "./megaDriveRom.fixture.js";
@@ -667,6 +678,48 @@ it("recognizes a Mega Drive image and an SMD dump, and yields to ELF", () => {
   mz[0] = 0x4d;
   mz[1] = 0x5a;
   expect(recognize(mz)?.format).not.toBe("mega-drive-rom");
+});
+
+it("recognizes Japanese PC disk containers and raw 2HD dumps, and yields to executables", () => {
+  const raw = raw2hdFloppy();
+  const prefixOf = (bytes: Uint8Array, espFlashLayout?: boolean) =>
+    recognizeArtifactFormat({
+      prefix: Buffer.from(bytes.subarray(0, 0x9000)),
+      fileSize: bytes.length,
+      espFlashLayout,
+    });
+  for (const image of [
+    raw,
+    d88FromLinear(raw, FLOPPY_2HD),
+    nfdR0FromLinear(raw, FLOPPY_2HD),
+    anexFromLinear(raw, FLOPPY_2HD, 0x90),
+    dimFromLinear(raw2hdFloppy("human68k")),
+    nhdFromLinear(pc98HardDisk(), SASI_HARD_DISK),
+    anexFromLinear(pc98HardDisk(), SASI_HARD_DISK, 0),
+  ])
+    expect(prefixOf(image, false)).toMatchObject({
+      state: "recognized",
+      format: "japanese-pc-disk",
+    });
+  // Raw dumps of other sizes are shared with every PC and stay unclaimed.
+  const longer = new Uint8Array(raw.length + 1024);
+  longer.set(raw);
+  expect(prefixOf(longer, false)?.format).not.toBe("japanese-pc-disk");
+  // A PC-98 boot sector may start with E9, the ESP image magic. The disk is
+  // decided before the ESP flash layout needs another read.
+  const nearJump = raw2hdFloppy();
+  nearJump[0] = 0xe9;
+  for (const espFlashLayout of [false, undefined])
+    expect(prefixOf(nearJump, espFlashLayout)).toMatchObject({
+      state: "recognized",
+      format: "japanese-pc-disk",
+    });
+  const elf = raw2hdFloppy();
+  elf.set([0x7f, 0x45, 0x4c, 0x46], 0);
+  expect(prefixOf(elf, false)?.format).not.toBe("japanese-pc-disk");
+  const mz = raw2hdFloppy();
+  mz.set([0x4d, 0x5a], 0);
+  expect(prefixOf(mz, false)?.format).not.toBe("japanese-pc-disk");
 });
 
 it("does not recognize a plain ar archive that is not a Debian package", () => {

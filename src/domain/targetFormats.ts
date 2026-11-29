@@ -28,6 +28,10 @@ export const CONSOLE_TARGET_FORMATS = [
   "n64",
   "ngp",
   "dos-le",
+  "pc98-ipl",
+  "pc88-ipl",
+  "x68k-x",
+  "pharlap-exp",
 ] as const;
 type ConsoleTargetFormatName = (typeof CONSOLE_TARGET_FORMATS)[number];
 
@@ -52,6 +56,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   ines: "archive",
   nds: "archive",
   "mega-drive-rom": "archive",
+  "japanese-pc-disk": "archive",
   "n64-rom": "archive",
   "godot-pck": "archive",
   unityfs: "archive",

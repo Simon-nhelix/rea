@@ -154,6 +154,64 @@ describe("romHacking domain primitives", () => {
     expect(extracted[0]?.rawHex).toBe("");
   });
 
+  it("encodes and decodes raw JIS X 0208 pairs without single-byte characters", () => {
+    // 勇 = JIS 4D26, 者 = 3C54 (EUC-JP CDA6 BCD4 with the high bits cleared).
+    const encoded = encodeRomQueryString("勇者Ａ", "jis");
+    expect(encoded.ok && formatHexPattern(encoded.value).toUpperCase()).toBe(
+      "4D 26 3C 54 23 41",
+    );
+    const ascii = encodeRomQueryString("A", "jis");
+    expect(ascii.ok).toBe(false);
+    if (!ascii.ok) expect(ascii.error).toContain("fullwidth");
+
+    expect(
+      decodeRomStringFromBytes(
+        Uint8Array.from([0x4d, 0x26, 0x3c, 0x54, 0x00, 0x41]),
+        "jis",
+      ),
+    ).toMatchObject({ decoded: "勇者", byteLength: 5, terminated: true });
+    // A terminator byte inside 0x21..0x7E does not split the pair 4D 26.
+    expect(
+      decodeRomStringFromBytes(
+        Uint8Array.from([0x4d, 0x26, 0x3c, 0x54, 0x26]),
+        "jis",
+        0x26,
+      ),
+    ).toMatchObject({ decoded: "勇者", byteLength: 5, terminated: true });
+    // An unpaired byte and an unassigned cell (row 0x29) are not text.
+    expect(
+      decodeRomStringFromBytes(
+        Uint8Array.from([0x24, 0x22, 0x0a, 0x29, 0x21]),
+        "jis",
+        null,
+      ).decoded,
+    ).toBe("あ��");
+  });
+
+  it("scans raw JIS runs and stops them at unassigned cells", () => {
+    const buf = Uint8Array.from([
+      0xff, 0x24, 0x22, 0x24, 0x73, 0x00, 0x4d, 0x26, 0x3c, 0x54, 0x29, 0x21,
+    ]);
+    const extracted = extractRomStringsFromBuffer({
+      bytes: buf,
+      baseAddress: 0n,
+      encoding: "jis",
+      minLength: 2,
+      terminatorByte: 0x00,
+      limit: 10,
+    });
+    expect(
+      extracted.map((entry) => [
+        entry.offsetInBuffer,
+        entry.decoded,
+        entry.terminated,
+      ]),
+    ).toEqual([
+      [1, "あん", true],
+      [6, "勇者", false],
+    ]);
+  });
+
   it("reads 16-bit, 24-bit, and 32-bit pointers", () => {
     const buf = Buffer.from([
       0x34, 0x12, 0x56, 0x34, 0x12, 0x00, 0x20, 0x00, 0x08,
@@ -373,6 +431,20 @@ describe("control codes inside multi-byte encodings", () => {
       byteLength: 4,
       terminated: true,
     });
+  });
+
+  it("reads raw JIS control codes only at character-pair boundaries", () => {
+    // あ (2422), {WAIT}, ん (2473), terminator: the 22 inside あ is not a code.
+    const decoded = decodeRomStringWithControlCodes(
+      Uint8Array.from([0x24, 0x22, 0x22, 0x24, 0x73, 0x00]),
+      "jis",
+      0x00,
+      undefined,
+      codes([{ hex: "22", name: "WAIT", argument_bytes: 0, role: "plain" }]),
+    );
+    expect(decoded.text).toBe("あ{WAIT}ん");
+    expect(decoded.byte_length).toBe(6);
+    expect(decoded.stop).toBe("end-code");
   });
 });
 

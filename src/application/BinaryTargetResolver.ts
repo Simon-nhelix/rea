@@ -1318,6 +1318,8 @@ const tryAutoDetectConsoleBinaryTarget = async (input: {
         "n64",
         "ngp",
         "dos-le",
+        "x68k-x",
+        "pharlap-exp",
       ].includes(detectedFormat)
     ) {
       return err(

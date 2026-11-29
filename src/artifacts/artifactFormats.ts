@@ -43,6 +43,7 @@ import { FitArtifactReader } from "./FitArtifactReader.js";
 import type { GodotPckAdmission } from "./GodotPckLocation.js";
 import { GodotPckArtifactReader } from "./GodotPckArtifactReader.js";
 import { InesArtifactReader } from "./InesArtifactReader.js";
+import { JapanesePcDiskArtifactReader } from "./JapanesePcDiskArtifactReader.js";
 import { MegaDriveRomArtifactReader } from "./MegaDriveRomArtifactReader.js";
 import { N64RomArtifactReader } from "./N64RomArtifactReader.js";
 import { NdsRomArtifactReader } from "./NdsRomArtifactReader.js";
@@ -506,6 +507,16 @@ const NON_ZIP_FORMATS = {
       "Mega Drive ROM inventory reports the 68000 vector table and the header at 0x100, checks the declared checksum against the word sum from 0x200 through the declared ROM end, and serves vectors.bin, header.bin and program.bin. An SMD copier dump is de-interleaved into that program image. 32X and Sega CD strings are reported and not decoded further. Nothing is executed.",
     createReader: (path, options) =>
       new MegaDriveRomArtifactReader(path, sourceOf(options)),
+  }),
+  "japanese-pc-disk": container("japanese-pc-disk", {
+    roleContainer: true,
+    retainClassifiedSource: true,
+    extractable: true,
+    absentInventory: "unavailable",
+    readerLimitation:
+      "Japanese PC disk inventory reads D88/D77/D98, NFD, FDI, HDI, NHD and DIM containers and raw 1232 KB 2HD dumps from PC-98, PC-88, X68000 and FM Towns. It serves disk.img as one linear image, boot/ipl.bin, each PC-98 hard disk partition, and the files of each FAT12/FAT16 or Human68k volume with their Shift_JIS names. When sectors differ in size or a track is copy-protected, each stored track is served instead. N88-BASIC and other non-FAT file systems, X68000 SCSI partition tables and copy-protection data are not decoded. Nothing is executed.",
+    createReader: (path, options) =>
+      new JapanesePcDiskArtifactReader(path, sourceOf(options)),
   }),
   "n64-rom": container("n64-rom", {
     roleContainer: true,
