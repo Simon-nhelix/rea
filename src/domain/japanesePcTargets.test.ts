@@ -86,18 +86,19 @@ const expectRegionsBesideMappings = (admission: ConsoleTargetAdmission) => {
 };
 
 describe("Japanese PC boot sectors", () => {
-  it("maps a PC-98 IPL at 1FC0:0000 and declares the real-mode segment", () => {
+  it("maps a PC-98 IPL at the 64 KiB-aligned 1000:0000 and records the BIOS segment", () => {
     const admitted = admit("pc98-ipl", Buffer.alloc(0x400, 0x90));
     expect(admitted.ok).toBe(true);
     if (!admitted.ok) return;
     expect(admitted.value).toMatchObject({
       architecture: "x86",
       ghidraLanguageId: "x86:LE:16:Real Mode",
-      entryPoint: "0x1fc00",
-      realModeSegment: 0x1fc0,
+      entryPoint: "0x10000",
+      realModeSegment: 0x1000,
       fileMappings: [
-        { name: "PC98_IPL", virtualAddress: "0x1fc00", fileOffset: 0 },
+        { name: "PC98_IPL", virtualAddress: "0x10000", fileOffset: 0 },
       ],
+      romMetadata: { load_segment: "0x1000", bios_load_segment: "0x1fc0" },
     });
     expect(
       admitted.value.memoryRegions.map((region) => [
@@ -107,27 +108,27 @@ describe("Japanese PC boot sectors", () => {
       ]),
     ).toEqual(
       expect.arrayContaining([
-        ["PC98_LOW_RAM", "0x0", 0x1fc00],
-        ["PC98_RAM", "0x20000", 0x80000],
+        ["PC98_LOW_RAM", "0x0", 0x10000],
+        ["PC98_RAM", "0x10400", 0x8fc00],
         ["PC98_SYSTEM_ROM", "0xe8000", 0x18000],
       ]),
     );
     expectRegionsBesideMappings(admitted.value);
     const tsv = formatConsoleTargetSpecTsv(admitted.value);
     expect(tsv).toContain(
-      "meta\tpc98-ipl\tx86:LE:16:Real Mode\t0x1fc00\tBinaryLoader",
+      "meta\tpc98-ipl\tx86:LE:16:Real Mode\t0x10000\tBinaryLoader",
     );
-    expect(tsv).toContain("seg\t0x1fc0");
+    expect(tsv).toContain("seg\t0x1000");
   });
 
   it("honors an explicit PC-98 IPL entry and rejects files past conventional memory", () => {
-    const explicit = admit("pc98-ipl", Buffer.alloc(0x400), 0x400, "0x1fc10");
-    expect(explicit.ok && explicit.value.entryPoint).toBe("0x1fc10");
-    const oversized = admit("pc98-ipl", Buffer.alloc(0x400), 0x80401);
+    const explicit = admit("pc98-ipl", Buffer.alloc(0x400), 0x400, "0x10010");
+    expect(explicit.ok && explicit.value.entryPoint).toBe("0x10010");
+    const oversized = admit("pc98-ipl", Buffer.alloc(0x400), 0x90001);
     expect(oversized.ok).toBe(false);
     if (oversized.ok) return;
     expect(oversized.error.constraint).toBe("file_format_rejected");
-    expect(admit("pc98-ipl", Buffer.alloc(0x400), 0x80400).ok).toBe(true);
+    expect(admit("pc98-ipl", Buffer.alloc(0x400), 0x90000).ok).toBe(true);
   });
 
   it("maps a PC-88 IPL at 0xC000 in the Z80 address space without a segment", () => {

@@ -52,7 +52,15 @@ const ramRegion = (
     : [];
 
 /** The PC-98 BIOS loads the first boot sector to segment 0x1FC0 and jumps to 1FC0:0000. */
-const PC98_IPL_SEGMENT = 0x1fc0;
+const PC98_IPL_BIOS_SEGMENT = 0x1fc0;
+/**
+ * Ghidra x86 real mode takes the CS of a CS-relative operand or near indirect
+ * jump from the 64 KiB-aligned linear block that holds the instruction, not
+ * from the CS context register. The IPL is therefore analyzed at the aligned
+ * segment 0x1000, like DOS programs, so 1000:offset matches the 1FC0:offset
+ * the BIOS runs, including CS-relative data and 16-bit offset wraparound.
+ */
+const PC98_IPL_SEGMENT = 0x1000;
 const PC98_IPL_LINEAR = PC98_IPL_SEGMENT << 4;
 /** Conventional memory ends where text VRAM starts. */
 const PC98_CONVENTIONAL_END = 0xa0000;
@@ -103,8 +111,9 @@ const PC98_HARDWARE_REGIONS: readonly ConsoleMemoryRegion[] = [
 ];
 
 /**
- * PC-98 boot sector: the file is mapped at the BIOS load address 0x1FC00 and
- * analyzed in real mode with CS, DS and ES set to the load segment.
+ * PC-98 boot sector: the file is mapped at offset 0 of the analysis segment
+ * 0x1000 (linear 0x10000) and analyzed in real mode with CS, DS and ES set to
+ * that segment. Offsets equal the offsets the BIOS runs at 1FC0:0000.
  */
 export const admitPc98Ipl = (
   _headerBytes: Buffer,
@@ -144,7 +153,8 @@ export const admitPc98Ipl = (
       ],
       romMetadata: {
         load_segment: hex(PC98_IPL_SEGMENT),
-        mapping_scope: "whole-file-at-boot-address",
+        bios_load_segment: hex(PC98_IPL_BIOS_SEGMENT),
+        mapping_scope: "whole-file-at-boot-offset",
         bios_load_scope: "first-boot-sector",
       },
     },

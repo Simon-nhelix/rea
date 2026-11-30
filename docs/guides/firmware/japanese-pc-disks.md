@@ -123,19 +123,26 @@ Extract a member, then open it as an explicit target with
 `--target-format` on the CLI or `format` with MCP `open_binary`. Each format
 fixes the CPU and the load map, so `--entry-point` is optional.
 
-| Format        | Input                                 | Ghidra language       | Load map                                                            |
-| ------------- | ------------------------------------- | --------------------- | ------------------------------------------------------------------- |
-| `pc98-ipl`    | `boot/ipl.bin` or any PC-98 boot code | `x86:LE:16:Real Mode` | Whole file at `0x1FC00` (segment `0x1FC0`)                          |
-| `pc88-ipl`    | PC-88 boot sector                     | `z80:LE:16:default`   | Whole file at `0xC000`                                              |
-| `x68k-x`      | Human68k `.x` program (`HU` header)   | `68000:BE:32:default` | Text and data at the link base; BSS as RAM                          |
-| `pharlap-exp` | FM Towns PharLap `.exp` (`P3`, `MP`)  | `x86:LE:32:default`   | Flat load image at 0, then the minimum data area as zero-filled RAM |
+| Format        | Input                                 | Ghidra language       | Load map                                                               |
+| ------------- | ------------------------------------- | --------------------- | ---------------------------------------------------------------------- |
+| `pc98-ipl`    | `boot/ipl.bin` or any PC-98 boot code | `x86:LE:16:Real Mode` | Whole file at `0x10000` (`1000:0000`); the BIOS runs it at `1FC0:0000` |
+| `pc88-ipl`    | PC-88 boot sector                     | `z80:LE:16:default`   | Whole file at `0xC000`                                                 |
+| `x68k-x`      | Human68k `.x` program (`HU` header)   | `68000:BE:32:default` | Text and data at the link base; BSS as RAM                             |
+| `pharlap-exp` | FM Towns PharLap `.exp` (`P3`, `MP`)  | `x86:LE:32:default`   | Flat load image at 0, then the minimum data area as zero-filled RAM    |
 
-- `pc98-ipl` maps the whole file at the boot address, but the BIOS loads only
-  the first boot sector. Code past that sector is mapped for reading; it is
-  not proof that the code is in memory at boot. Conventional RAM around the
-  file, text VRAM, the graphics planes and the system ROM at `0xE8000` are
-  declared as regions without file bytes. A file larger than `0x80400` bytes
-  is refused.
+- `pc98-ipl` maps the whole file at `1000:0000` (linear `0x10000`). The BIOS
+  runs the boot sector at `1FC0:0000`, so offsets inside the segment match,
+  but linear addresses are `0x10000` + offset. Ghidra takes the CS of
+  CS-relative operands and near indirect jumps from the 64 KiB-aligned block
+  that holds the instruction; at `0x1FC00`, `CS:[0x75]` would resolve to
+  `0x10075` instead of the boot sector. A far pointer or segment value
+  `0x1FC0` in the code addresses RAM in this model: translate `1FC0:offset`
+  to `0x10000` + offset.
+- The BIOS loads only the first boot sector. Code past that sector is mapped
+  for reading; it is not proof that the code is in memory at boot.
+  Conventional RAM around the file, text VRAM, the graphics planes and the
+  system ROM at `0xE8000` are declared as regions without file bytes. A file
+  larger than `0x90000` bytes is refused.
 - `pc88-ipl` refuses a file larger than `0x4000` bytes. Main RAM below
   `0xC000` and the high RAM after the boot sector are declared as RAM. The
   memory bank selection at boot is not known.

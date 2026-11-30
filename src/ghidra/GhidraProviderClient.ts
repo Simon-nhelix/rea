@@ -674,6 +674,7 @@ export const createGhidraProviderClient = (input: {
     ...(target.format === "dos-mz"
       ? [
           "DOS MZ uses 16-bit x86 real mode with the Ghidra load segment 0x1000. Returned addresses are linear byte coordinates; they do not identify a unique segment:offset alias.",
+          "Ghidra x86 real mode takes the CS of CS-override operands and near indirect jumps and calls from the instruction's 64 KiB-aligned linear block, not from the relocated code segment. In a code segment that is not 64 KiB aligned (CS 0x1234, for example), such references resolve to the wrong linear address; compute CS * 16 + offset from the segment the program loads.",
           "Static DOS analysis does not emulate BIOS, DOS interrupts, device ports, or self-modifying unpacking code. Packed targets require a separately identified unpacked artifact for original-program analysis; appended overlays are not the initialized load module.",
         ]
       : []),
@@ -702,7 +703,7 @@ export const createGhidraProviderClient = (input: {
             : []),
           ...(consoleRom.format === "pc98-ipl"
             ? [
-                "PC-98 boot sector (IPL) is mapped at the BIOS load address 0x1fc00 and analyzed in x86 real mode with CS, DS and ES statically set to segment 0x1fc0 inside its 64 KiB window; segment changes made by the code are not tracked. The BIOS loads only the first boot sector; file bytes past it are mapped contiguously for convenience, not because the BIOS loads them. Ghidra resolves near jumps inside 64 KiB-aligned linear windows, so a near jump that crosses linear 0x20000 resolves to the wrong address. BIOS calls, I/O ports and the sectors the IPL reads are not emulated.",
+                "PC-98 boot sector (IPL) is mapped at 1000:0000 (linear 0x10000) and analyzed in x86 real mode with CS, DS and ES statically set to segment 0x1000 inside its 64 KiB window. The BIOS runs it at 1FC0:0000, so offsets, CS-relative data and near jumps match the boot code, but linear addresses are 0x10000 + offset instead of 0x1fc00 + offset. Ghidra derives the CS of CS-relative operands and near indirect jumps from the 64 KiB-aligned block that holds the instruction, so the IPL uses that aligned segment. A far pointer or segment value 0x1fc0 in the code addresses RAM at 0x1fc00 in this model; translate 1FC0:offset to 0x10000 + offset. Segment changes made by the code are not tracked. The BIOS loads only the first boot sector; file bytes past it are mapped contiguously for convenience, not because the BIOS loads them. BIOS calls, I/O ports and the sectors the IPL reads are not emulated.",
               ]
             : []),
           ...(consoleRom.format === "pc88-ipl"

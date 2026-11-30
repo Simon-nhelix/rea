@@ -1056,7 +1056,7 @@ PC-98, PC-88, X68000 and FM Towns disk images (D88, NFD, FDI, HDI, NHD, DIM,
 raw 1232 KB 2HD) are inventoried by `inspect_artifact` as
 `japanese-pc-disk`: disk image, boot sector, PC-98 partitions and FAT12/16
 files (including Human68k) become extractable members. Four further targets open what
-they hold: `pc98-ipl` (x86 real mode at `0x1FC00`), `pc88-ipl` (Z80 at
+they hold: `pc98-ipl` (x86 real mode at `1000:0000`; BIOS `1FC0:offset` is `0x10000` + offset), `pc88-ipl` (Z80 at
 `0xC000`), `x68k-x` (Human68k `.x`, 68000) and `pharlap-exp` (FM Towns
 `P3`/`MP`, flat 32-bit x86). See
 [Japanese PC disk images](https://github.com/morluto/rea/blob/main/docs/guides/firmware/japanese-pc-disks.md).

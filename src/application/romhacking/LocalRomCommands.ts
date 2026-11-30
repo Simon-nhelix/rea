@@ -199,7 +199,7 @@ export const runLocalRomTool = async (input: {
         parsed.value.format === "pc98-ipl"
       ) {
         limitations.push(
-          "PC-98 IPL addresses are linear (segment 0x1fc0 * 16 + offset), so the boot sector starts at 0x1fc00. Near pointers need base_address = 0x1fc00.",
+          "PC-98 IPL addresses are linear with the boot sector at segment 0x1000 (0x10000 + offset), the 64 KiB-aligned segment Ghidra analyzes; the BIOS runs it at 1FC0:offset, so offsets match. Near pointers need base_address = 0x10000.",
         );
       }
     } else if (

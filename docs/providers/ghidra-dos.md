@@ -49,6 +49,14 @@ the fixed Ghidra load segment `0x1000`, and the linear address convention are
 committed in the analysis profile. The handshake rejects language or compiler
 drift. Closing the session deletes the temporary project and snapshot.
 
+Ghidra's x86 real-mode language takes the CS of a CS-override operand or a
+near indirect jump or call from the instruction's 64 KiB-aligned linear block,
+not from the code segment the program runs in. A code segment at the load
+segment `0x1000` resolves correctly. In a relocated segment that is not 64 KiB
+aligned, such as `0x1234`, `MOV CS:[0x10],AL` resolves to `0x10010` instead of
+`0x12350`. Compute `CS * 16 + offset` from the segment the program loads for
+these references.
+
 The profile also commits the REA release and a digest of the bridge scripts
 (`producer`), so snapshots from older Ghidra results, such as length-only
 function bodies, do not satisfy the current profile.

@@ -195,6 +195,13 @@ public final class ReaGhidraPrepareConsole extends GhidraScript {
                             "Unsupported console spec real-mode segment: " + fields[1]
                         );
                     }
+                    if ((parsed & 0x0fffL) != 0) {
+                        // x86 real mode derives the CS of CS-relative operands and
+                        // near indirect jumps from the instruction's 64 KiB block.
+                        throw new IllegalArgumentException(
+                            "Console spec real-mode segment must be 64 KiB aligned: " + fields[1]
+                        );
+                    }
                     realModeSegment = parsed;
                 }
                 case "fix" -> {
@@ -604,9 +611,11 @@ public final class ReaGhidraPrepareConsole extends GhidraScript {
     }
 
     /**
-     * Set CS, DS and ES to one declared real-mode segment on the mapped bytes
-     * that segment can address (linear segment * 16 through + 0xffff). SS is
-     * left unset because the stack location is not declared.
+     * Set CS, DS and ES to one declared 64 KiB-aligned real-mode segment on the
+     * mapped bytes that segment can address (linear segment * 16 through
+     * + 0xffff). The alignment keeps the context equal to the CS that the x86
+     * language derives for CS-relative operands. SS is left unset because the
+     * stack location is not declared.
      */
     private void applyRealModeSegmentContext(
         AddressSpace space,
